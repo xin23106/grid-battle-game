@@ -111,4 +111,17 @@ function act(s, player, action) {
   assert.strictEqual(s.guardPlayer, 0);
 }
 
+/* 风眼：第一个碰到中心的敌人受 0.5，且只触发一次 */
+{
+  let s = state();
+  put(s, "mage", 1, 4, 2);
+  const enemy = put(s, "berserker", 2, 2, 2);
+  s.elementFields = [{ id: 99, kind: "wind", owner: 1, r: 2, c: 2, turns: 3, triggered: false, hitUid: null }];
+  s.elementFieldSeq = 99;
+  s.turnActionsLeft = 0; s.turnActionUsed = true;
+  s = act(s, 1, { type: "end" });
+  assert.strictEqual(s.board[2][2].hp, 5.5, "风眼首次接触应造成 0.5 伤害");
+  assert.strictEqual(s.elementFields.find((f) => f.id === 99).triggered, true);
+}
+
 console.log("divine talisman tests passed");

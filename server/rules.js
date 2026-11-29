@@ -2393,7 +2393,7 @@ function applyElementEffectS(s, u, element, r, c, sk) {
     if (!inThunderRangeS(r, c, p.r, p.c)) return "风眼：落点不在范围内";
     if (!s.elementFields) s.elementFields = [];
     if (!s.elementFieldSeq) s.elementFieldSeq = 0;
-    s.elementFields.push({ id: ++s.elementFieldSeq, kind: "wind", owner: u.player, r, c, turns: 3 });
+    s.elementFields.push({ id: ++s.elementFieldSeq, kind: "wind", owner: u.player, r, c, turns: 3, triggered: false, hitUid: null });
     slog(s, "🌪 风眼生成于 (" + (r + 1) + "," + (c + 1) + ")，持续 3 回合");
   } else if (element === "water") {
     const t = unitAtS(s, r, c);
@@ -2474,6 +2474,15 @@ function tickElementFieldsS(s, player) {
           u.statuses.windPull = { kind: "windPull", label: "风眼牵引", turns: 1 };
           pulls.push({ u, from: p, to: { r: nr, c: nc } });
           break;
+        }
+      }
+      if (!f.triggered) {
+        const center = unitAtS(s, f.r, f.c);
+        if (center && center.player !== f.owner && !isTitanS(center)) {
+          f.triggered = true;
+          f.hitUid = center.uid;
+          applyDamage(s, center, 0.5, null);
+          slog(s, "🌪 风眼第一个接触者：" + uname(s, center) + " 受到 0.5 点风压伤害");
         }
       }
       f.turns -= 1;

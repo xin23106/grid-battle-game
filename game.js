@@ -28,7 +28,7 @@ const ELEMENTS = {
   thunder: { key: "thunder", name: "雷", skill: "雷罚", icon: "⚡", color: "#a78bfa", desc: "雷电之主同范围一名敌人受 0.5 伤并眩晕 1 回合。" },
   fire: { key: "fire", name: "火", skill: "火焰领域", icon: "🔥", color: "#fb923c", desc: "任意位置放置火焰 2 回合（可覆盖单位/障碍）；每回合灼烧九宫格内一名敌人 1 点。" },
   wood: { key: "wood", name: "木", skill: "木缚", icon: "🌿", color: "#4ade80", desc: "任意 2×2 区域：敌人受 0.5 伤并定身 2 回合。" },
-  wind: { key: "wind", name: "风", skill: "风眼", icon: "🌪", color: "#a5f3fc", desc: "雷电之主同范围放置风眼 3 回合，每回合将 5×5 内敌人拉近 1 格。" },
+  wind: { key: "wind", name: "风", skill: "风眼", icon: "🌪", color: "#a5f3fc", desc: "雷电之主同范围放置风眼 3 回合，每回合将 5×5 内敌人拉近 1 格；第一个碰到风眼的敌人额外受到 0.5 点伤害。" },
   water: { key: "water", name: "水", skill: "水之庇护", icon: "💧", color: "#60a5fa", desc: "保护一名友军 1 回合：无敌且不能行动；结束时九宫格反击 1 伤。" },
 };
 const ELEMENT_KEYS = Object.keys(ELEMENTS);
@@ -502,7 +502,7 @@ function useElementEffect(u, tr, tc, cast) {
     }
   } else if (element === "wind") {
     if (!inThunderRange(tr, tc, p.r, p.c)) { addLog("风眼：落点不在范围内。"); render(); return false; }
-    const f = { id: ++elementFieldSeq, kind: "wind", owner: u.player, r: tr, c: tc, turns: 3 };
+    const f = { id: ++elementFieldSeq, kind: "wind", owner: u.player, r: tr, c: tc, turns: 3, triggered: false, hitUid: null };
     elementFields.push(f);
     addLog("🌪 风眼生成于 (" + (tr + 1) + "," + (tc + 1) + ")，持续 3 回合。");
     if (window.BFX) {
@@ -627,6 +627,15 @@ function tickElementFields(player) {
       }
       for (const q of pulls) {
         if (window.BFX) window.BFX.knockback({ from: q.from, to: q.to, color: window.BFX.heroColor(q.u.heroId) });
+      }
+      if (!f.triggered) {
+        const center = unitAt(f.r, f.c);
+        if (center && center.player !== f.owner && !isTitan(center)) {
+          f.triggered = true;
+          f.hitUid = center.uid;
+          applyDamage(center, 0.5, "skill", null);
+          addLog("🌪 风眼第一个接触者：" + label(center) + " 受到 0.5 点风压伤害。");
+        }
       }
       f.turns -= 1;
       if (f.turns <= 0) {
