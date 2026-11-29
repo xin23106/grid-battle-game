@@ -88,6 +88,21 @@ function act(s, player, action) {
   assert.strictEqual(DEFS.berserker.skill.name, originalSkillName, "原英雄技能不得被覆盖");
 }
 
+/* 全能锦囊 -> 请神令：两阶段转化 */
+{
+  let s = state();
+  put(s, "berserker", 1, 4, 2);
+  put(s, "mage", 2, 0, 0);
+  s.talisman[1] = "omni";
+  s.talismanUsed[1] = false;
+  s = act(s, 1, { type: "talisman", id: "omni", choice: "divine" });
+  assert(s.divineOffer && s.divineOffer.omni, "全能锦囊应能生成请神令候选");
+  assert.strictEqual(s.talismanUsed[1], false);
+  s = act(s, 1, { type: "talisman", id: "omni", choice: "divine", divineChoice: 0, to: { r: 4, c: 2 } });
+  assert.strictEqual(s.talismanUsed[1], true);
+  assert(s.board[4][2].divineSkill, "全能锦囊转化请神令应赋予技能");
+}
+
 /* 坚守令：持续两个对手回合，额外回合不扣减 */
 {
   let s = state();

@@ -31,8 +31,7 @@ function drawTalismanChoiceS() {
   return out;
 }
 function ordinaryTalismansS() {
-  // 请神令需要两阶段选技能，不能作为全能锦囊的单阶段转化目标。
-  return TALISMANS.filter((t) => t && t.id !== "omni" && t.effect !== "omni" && t.effect !== "divine");
+  return TALISMANS.filter((t) => t && t.id !== "omni" && t.effect !== "omni");
 }
 function talismanCanRefreshUnitS(u) {
   if (!u || u.sword) return false;
@@ -2938,21 +2937,22 @@ function applyAction(state, player, action) {
     const hasTo = to.r != null && to.c != null;
     if (t.effect === "divine") {
       // 第一阶段：服务器抽取候选技能并等待玩家选择；此阶段不消耗锦囊。
-      if (action.choice == null && !hasTo) {
+      if (action.divineChoice == null && !hasTo) {
         if (s.divineOffer) {
           if (s.divineOffer.player === player) return { ok: true, state: s };
           return err("另一名玩家的请神令尚未完成");
         }
         const offer = drawDivineOfferS(s, player);
+        offer.omni = !!omniUsed;
         if (!offer.options.length) return err("请神令：当前没有可抽取的未登场英雄技能");
         s.divineOffer = offer;
-        slog(s, "📜 请神令抽取了两个神技，等待玩家选择", { only: player });
+        slog(s, omniUsed ? "🌈 全能锦囊转化为请神令，抽取了两个神技" : "📜 请神令抽取了两个神技，等待玩家选择", { only: player });
         return { ok: true, state: s };
       }
       // 第二阶段：校验候选、目标与重复赋予，然后正式消耗锦囊。
       const offer = s.divineOffer;
       if (!offer || offer.player !== player) return err("请神令：请先抽取神技");
-      const ci = action.choice == null ? -1 : (action.choice | 0);
+      const ci = action.divineChoice != null ? (action.divineChoice | 0) : (action.choice === "divine" ? -1 : (action.choice | 0));
       const opt = ci >= 0 && ci < offer.options.length ? offer.options[ci] : null;
       if (!opt) return err("请神令：请选择抽取到的神技");
       const u = hasTo && inB(to.r, to.c) ? s.board[to.r][to.c] : null;
@@ -2965,7 +2965,11 @@ function applyAction(state, player, action) {
       grantDivineSkillS(s, u, opt);
       s.divineOffer = null;
       s.talismanUsed[player] = true;
-      slog(s, "📜 玩家" + player + " 使用【请神令】：获得【" + opt.skillName + "】（" + opt.sourceHeroName + "），赋予 " + uname(s, u) + " 并独立计算次数");
+      if (omniUsed) {
+        slog(s, "🌈 玩家" + player + " 使用全能锦囊，转化为【请神令】：抽取【" + opt.skillName + "】（" + opt.sourceHeroName + "），赋予 " + uname(s, u));
+      } else {
+        slog(s, "📜 玩家" + player + " 使用【请神令】：获得【" + opt.skillName + "】（" + opt.sourceHeroName + "），赋予 " + uname(s, u) + " 并独立计算次数");
+      }
       return { ok: true, state: s };
     }
     pushUndo();

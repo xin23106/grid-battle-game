@@ -618,7 +618,7 @@
     if (t.effect === "guard") return ["每次伤害 −1", "持续 2 个对手回合"];
     if (t.effect === "heal") return ["恢复 " + (t.heal == null ? 2 : t.heal) + " HP"];
     if (t.effect === "divine") return ["未登场技能 ×2 → 赋予 1 名友军"];
-    if (t.effect === "omni") return ["普通锦囊 ×" + TALISMAN_LIST().filter((x) => x.effect !== "omni" && x.effect !== "divine").length];
+    if (t.effect === "omni") return ["普通锦囊 ×" + TALISMAN_LIST().filter((x) => x.effect !== "omni").length];
     return ["按完整效果结算"];
   }
   function talismanTheme(t) {
@@ -663,7 +663,7 @@
   }
   function talismanDetailHTML(t) {
     const theme = talismanTheme(t);
-    const ordinary = TALISMAN_LIST().filter((x) => x.effect !== "omni" && x.effect !== "divine");
+    const ordinary = TALISMAN_LIST().filter((x) => x.effect !== "omni");
     const pool = t.effect === "omni"
       ? '<section class="cx-talisman-pool"><div class="cx-talisman-pool-head"><b>可转化的普通锦囊</b><span>动态读取当前配置 · 共 ' + ordinary.length + " 张</span></div>" +
         '<div class="cx-talisman-pool-grid">' + ordinary.map((x) =>

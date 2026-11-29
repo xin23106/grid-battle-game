@@ -1184,7 +1184,7 @@ function drawDivineOffer(player) {
     const j = Math.floor(Math.random() * (i + 1));
     [pool[i], pool[j]] = [pool[j], pool[i]];
   }
-  return { player, options: pool.slice(0, 2), choice: null };
+  return { player, options: pool.slice(0, 2), choice: null, omni: false };
 }
 function grantDivineSkill(u, opt) {
   if (!u || !opt || !opt.skill) return false;
@@ -2051,8 +2051,7 @@ function talismanTargetsFor(id, player) {
 }
 /* 全能锦囊：普通锦囊列表与可用性判断（omni 自身永不出现在可选项中） */
 function ordinaryTalismans() {
-  // 请神令需要两阶段选技能，不能作为全能锦囊的单阶段转化目标。
-  return TALISMANS.filter((t) => t && t.id !== "omni" && t.effect !== "omni" && t.effect !== "divine");
+  return TALISMANS.filter((t) => t && t.id !== "omni" && t.effect !== "omni");
 }
 function talismanCanRefreshUnit(u) {
   if (!u || u.sword) return false;
@@ -8140,6 +8139,24 @@ function openOmniPanel() {
       if (!av.ok) { addLog("全能锦囊：" + av.reason + "，无法选择【" + (getTalismanById(id) || {}).name + "】。"); return; }
       const t = getTalismanById(id);
       closeOmniPanel();
+      if (t.effect === "divine") {
+        divineOfferDismissed = false;
+        if (gameMode === "online") {
+          onlineForward({ type: "talisman", id: "omni", choice: "divine" });
+          return;
+        }
+        if (!divineOffer || divineOffer.player !== currentPlayer) divineOffer = drawDivineOffer(currentPlayer);
+        divineOffer.omni = true;
+        if (!divineOffer.options || !divineOffer.options.length) {
+          addLog("全能锦囊·请神令：当前没有可抽取的未登场英雄技能。");
+          divineOffer = null;
+          render();
+          return;
+        }
+        addLog("🌈 全能锦囊转化为【请神令】，抽取了 " + divineOffer.options.map((o) => "【" + o.skillName + "】").join(" / ") + "。");
+        openDivinePanel();
+        return;
+      }
       if (t.target === "none") {
         if (gameMode === "online") onlineForward({ type: "talisman", id: "omni", choice: id });
         else useTalismanEffect("omni", null, null, id);
@@ -8234,10 +8251,15 @@ function handleTalismanClick(r, c) {
     const choice = divineOffer ? divineOffer.choice : null;
     if (choice == null) { addLog("请神令：请先选择一个神技。"); render(); return; }
     if (gameMode === "online") {
-      onlineForward({ type: "talisman", id: "divine", choice, to: { r, c } });
+      if (divineOffer && divineOffer.omni) {
+        onlineForward({ type: "talisman", id: "omni", choice: "divine", divineChoice: choice, to: { r, c } });
+      } else {
+        onlineForward({ type: "talisman", id: "divine", choice, to: { r, c } });
+      }
       return;
     }
-    useTalismanEffect("divine", r, c, choice);
+    if (divineOffer && divineOffer.omni) useTalismanEffect("omni", r, c, "divine", choice);
+    else useTalismanEffect("divine", r, c, null, choice);
     return;
   }
   if (tid === "omni") {
@@ -8259,7 +8281,7 @@ function handleTalismanClick(r, c) {
 
 /* 执行锦囊效果。tr/tc 为目标格（可空）。非法目标不消耗锦囊。
  * 当 id==="omni" 时，choiceId 指定被模拟的普通锦囊。 */
-function useTalismanEffect(id, tr, tc, choiceId) {
+function useTalismanEffect(id, tr, tc, choiceId, divineChoice) {
   let t = getTalismanById(id);
   if (!t) return false;
   let omniUsed = false;
@@ -8277,7 +8299,8 @@ function useTalismanEffect(id, tr, tc, choiceId) {
   switch (t.effect) {
     case "divine": {
       const offer = divineOffer;
-      const opt = offer && Array.isArray(offer.options) ? offer.options[choiceId] : null;
+      const pick = divineChoice != null ? divineChoice : choiceId;
+      const opt = offer && Array.isArray(offer.options) ? offer.options[pick] : null;
       const u = tr != null ? board[tr][tc] : null;
       if (!offer || !opt || !u || u.sword || u.player !== player || u.divineSkill) {
         addLog("请神令：请选择一名尚未获得神技的己方存活英雄。");
@@ -10831,14 +10854,16 @@ function aiUseOmniTalisman() {
     if (!best || score > best.score) best = { choice, score, target };
   }
   if (!best) return false;
+  if (best.choice.effect === "divine") return aiUseDivineTalisman(true);
   const p = best.target;
   useTalismanEffect("omni", p ? p[0] : null, p ? p[1] : null, best.choice.id);
   return true;
 }
 
-function aiUseDivineTalisman() {
+function aiUseDivineTalisman(omni) {
   const offer = drawDivineOffer(aiPlayer);
   if (!offer.options.length) return false;
+  offer.omni = !!omni;
   divineOffer = offer;
   divineOfferDismissed = false;
   let best = null;
@@ -10869,7 +10894,8 @@ function aiUseDivineTalisman() {
     }
     if (high) pick = [high.r, high.c];
   }
-  return useTalismanEffect("divine", pick[0], pick[1], best.i);
+  if (omni) return useTalismanEffect("omni", pick[0], pick[1], "divine", best.i);
+  return useTalismanEffect("divine", pick[0], pick[1], null, best.i);
 }
 function aiUseTalisman() {
   if (talismanUsed[aiPlayer] || !talisman[aiPlayer]) return false;
