@@ -105,6 +105,13 @@ assert.strictEqual(DEFS.wolfking.hp, 5);
   assert.strictEqual(s.turnActorUid, w.uid);
   const repeat = R.applyAction(s, 1, { type: "attack", from: { r: 4, c: 4 }, to: { r: 4, c: 3 } });
   assert.strictEqual(repeat.ok, false, "同一目标不能重复穿越普攻");
+  const undo = R.applyAction(s, 1, { type: "undo" });
+  assert.strictEqual(undo.ok, false, "穿越普攻后不能悔棋刷新重复目标");
+  const wolfMoon = R.applyAction(s, 1, { type: "skill", from: { r: 4, c: 4 }, idx: 2, to: { r: 4, c: 4 } });
+  assert.strictEqual(wolfMoon.ok, false, "人形态刷新普攻后不能使用其他技能");
+  const ally = put(s, "knight", 1, 5, 0);
+  const allySkill = R.applyAction(s, 1, { type: "skill", from: { r: 5, c: 0 }, idx: 0, to: { r: 5, c: 0 } });
+  assert.strictEqual(allySkill.ok, false, "其他英雄也不能借用满月狼王刷新出的行动");
   s = action(s, 1, { type: "skill", from: { r: 4, c: 4 }, idx: 0 });
   s = action(s, 1, { type: "skill", from: { r: 4, c: 4 }, idx: 0 });
   assert.deepStrictEqual(s.board[4][4].wolfHumanTargets, [enemy.uid], "切换形态后目标记录仍保留");
@@ -167,6 +174,20 @@ assert.strictEqual(DEFS.wolfking.hp, 5);
   assert.strictEqual(w.wolfDashStage, 0);
   assert.strictEqual(w.usesArr[1], 0);
   assert.strictEqual(s.board[4][1].hp, 4);
+}
+
+/* 6c. 第二段以命中敌人为中心：可以跳到敌人身后的十字架格 */
+{
+  let s = state();
+  put(s, "wolfking", 1, 4, 2);
+  const enemy = put(s, "berserker", 2, 4, 3);
+  put(s, "mage", 2, 0, 0);
+  s = action(s, 1, { type: "skill", from: { r: 4, c: 2 }, idx: 0 });
+  s = action(s, 1, { type: "skill", from: { r: 4, c: 2 }, idx: 1, to: { r: 4, c: 3 }, wolfStage: 0 });
+  s = action(s, 1, { type: "skill", from: { r: 4, c: 2 }, idx: 1, to: { r: 4, c: 4 }, wolfStage: 1 });
+  const w = at(s, "wolfking", 1);
+  assert.deepStrictEqual(R.findPos(s, w), { r: 4, c: 4 }, "第二段应能跳到敌人身后");
+  assert.strictEqual(s.board[4][3].hp, 4, "第二段路径再次命中第一段敌人");
 }
 
 /* 6b. 第一段没撞到敌人：只移动到终点，不触发第二段 */

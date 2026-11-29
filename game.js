@@ -790,6 +790,12 @@ function checkDragonAwakening(u) {
   return true;
 }
 
+function wolfChainBlockedFor(u) {
+  if (!turnActorUid || !u) return false;
+  const actor = findUnitByUid(turnActorUid);
+  return !!(actor && isWolfking(actor) && actor.wolfAttackChain && actor.uid !== u.uid);
+}
+
 /* ---------------- 满月狼王·双形态 / 穿越普攻 / 两段冲刺 ---------------- */
 function isWolfking(u) {
   return !!(u && u.heroId === "wolfking");
@@ -845,8 +851,41 @@ function wolfDashPlans(u) {
   }
   return out;
 }
-function wolfDashPlanForTarget(u, tr, tc) {
-  const plans = wolfDashPlans(u);
+function wolfSecondPlans(u) {
+  const anchor = u && u.wolfDashAnchor;
+  const p = findPos(u);
+  if (!anchor || !p) return [];
+  const out = [];
+  for (const [dr, dc] of DIRS) {
+    for (let k = 1; k <= 2; k++) {
+      const rr = anchor.r + dr * k, cc = anchor.c + dc * k;
+      if (!inBounds(rr, cc)) break;
+      if (rr === p.r && cc === p.c) continue;
+      const raw = board[rr][cc];
+      const t = unitAt(rr, cc);
+      let dest = null, hit = null;
+      if (!raw) {
+        dest = { r: rr, c: cc };
+      } else if (t && t.player !== u.player) {
+        // 选中十字架上的敌人：落到该臂上前一格（必要时留在原地）并造成第二段伤害。
+        const prev = k === 1 ? anchor : { r: anchor.r + dr * (k - 1), c: anchor.c + dc * (k - 1) };
+        if (prev.r === p.r && prev.c === p.c) dest = { r: p.r, c: p.c };
+        else if (prev.r === anchor.r && prev.c === anchor.c) dest = { r: p.r, c: p.c };
+        else if (!board[prev.r][prev.c]) dest = prev;
+        else dest = { r: p.r, c: p.c };
+        hit = { unit: t, r: rr, c: cc };
+      } else {
+        continue;
+      }
+      const path = [];
+      for (let i = 0; i <= k; i++) path.push([anchor.r + dr * i, anchor.c + dc * i]);
+      out.push({ dir: [dr, dc], path, dest, hit, target: { r: rr, c: cc }, anchor: { r: anchor.r, c: anchor.c } });
+    }
+  }
+  return out;
+}
+function wolfDashPlanForTarget(u, tr, tc, stage) {
+  const plans = stage === 1 ? wolfSecondPlans(u) : wolfDashPlans(u);
   return plans.find((p) => p.target.r === tr && p.target.c === tc) ||
     plans.find((p) => (p.hit && p.hit.r === tr && p.hit.c === tc) || (p.dest.r === tr && p.dest.c === tc)) || null;
 }
@@ -2274,7 +2313,7 @@ function clearVictoryUi() {
 }
 function undoStep() {
   if (gameMode === "online") { addLog("联机对局由服务器结算，不能悔棋。"); render(); return; }
-  if (undoLocked) { addLog("本回合已触发龙魂判定，不能悔棋重刷概率。"); render(); return; }
+  if (undoLocked) { addLog("本回合已触发不可悔棋的行动（龙魂判定 / 猎人心流等），不能悔棋。"); render(); return; }
   if (history.length <= historyBase) { addLog("已经回到本回合的第一步，无法再悔棋。"); render(); return; }
   applyHistorySnapshot(JSON.parse(history.pop()));
   // AI 模式：继续回退到本回合的起点，避免刚悔棋 AI 立刻又行动
@@ -2438,6 +2477,8 @@ function handlePlacement(r, c) {
     timeStop: null,             // 时间行者：时间停止 { turns, sourceUid, ... }
     timeStopPending: [],        // 时停结束时才结算的延迟效果
     skillTurnUsed: {},          // 本回合已使用的 oncePerTurn 技能索引
+    wolfForm: "human", wolfHumanTargets: [], wolfAttackChain: false, wolfActionsLeft: 0,
+    wolfDashStage: 0, wolfShiftGrantTurn: 0, wolfExtraUsed: false, wolfKillRefresh: false, wolfDashAnchor: null,
     dragonForm: "human",        // 龙骑士：human / ice / fire
     dragonPending: false,       // 龙骑士：已觉醒，等待玩家选择冰/火
     dragonAwakened: false,      // 龙骑士：是否已选择龙形态
@@ -2531,6 +2572,7 @@ function beginTurn() {
       u.wolfHumanTargets = [];
       u.wolfAttackChain = false;
       u.wolfDashStage = 0;
+      u.wolfDashAnchor = null;
       u.wolfShiftGrantTurn = 0;
       u.wolfExtraUsed = false;
       u.wolfKillRefresh = false;
@@ -3298,11 +3340,13 @@ function computeSkillTargets() {
 
     case "wolfhunter": {
       if (u.wolfForm !== "wolf") break;
-      for (const plan of wolfDashPlans(u)) {
+      const stage = u.wolfDashStage || 0;
+      const plans = stage === 1 ? wolfSecondPlans(u) : wolfDashPlans(u);
+      for (const plan of plans) {
         if (!skillTargets.some(([rr, cc]) => rr === plan.target.r && cc === plan.target.c)) {
           skillTargets.push([plan.target.r, plan.target.c]);
         }
-        dashOptions.push({ kind: "wolfdash", stage: u.wolfDashStage || 0, dir: plan.dir, path: plan.path, dest: plan.dest, hit: plan.hit, target: plan.target });
+        dashOptions.push({ kind: "wolfdash", stage, dir: plan.dir, path: plan.path, dest: plan.dest, hit: plan.hit, target: plan.target, anchor: plan.anchor || null });
       }
       break;
     }
@@ -3899,6 +3943,12 @@ function moveHero(r, c) {
   }
   const { r: fr, c: fc } = selected;
   const u = board[fr][fc];
+  if (u && wolfChainBlockedFor(u)) {
+    addLog("猎人心流：本回合只能由满月狼王继续普通攻击或转换形态。");
+    clearSelection();
+    render();
+    return;
+  }
   if (u && dragonPendingFor(u.player)) {
     addLog("请先选择龙魂觉醒形态（冰龙 / 火龙）。");
     clearSelection();
@@ -4466,6 +4516,11 @@ function titanNormalAttack(attacker, target) {
 }
 
 function normalAttack(attacker, target) {
+  if (attacker && wolfChainBlockedFor(attacker)) {
+    addLog("猎人心流：本回合只能由满月狼王继续普通攻击或转换形态。");
+    render();
+    return;
+  }
   if (attacker && dragonPendingFor(attacker.player)) {
     addLog("请先选择龙魂觉醒形态（冰龙 / 火龙）。");
     render();
@@ -4543,6 +4598,7 @@ function normalAttack(attacker, target) {
     attacker.wolfHumanTargets = attacker.wolfHumanTargets || [];
     if (!attacker.wolfHumanTargets.includes(target.uid)) attacker.wolfHumanTargets.push(target.uid);
     attacker.wolfAttackChain = true;
+    undoLocked = true; // 穿越普攻的目标记录不能通过悔棋清除
   }
   pushHistory();
   queueUnitFx(attacker.uid, "attack", 0, window.HeroVisuals ? window.HeroVisuals.attackPose(attacker.heroId) : "slash");
@@ -5439,6 +5495,11 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
   const { r, c } = selected;
   const a = board[r][c];
   if (!a) { clearSelection(); render(); return; }
+  if (wolfChainBlockedFor(a)) {
+    addLog("猎人心流：本回合只能由满月狼王继续普通攻击或转换形态。");
+    render();
+    return;
+  }
   if (dragonPendingFor(a.player)) {
     addLog("请先选择龙魂觉醒形态（冰龙 / 火龙）。");
     render();
@@ -5981,21 +6042,32 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
         render();
         return;
       }
-      const plan = wolfDashPlanForTarget(a, tr, tc);
+      const stage = a.wolfDashStage || 0;
+      const plan = stage === 1 ? wolfSecondPlans(a).find((p) => p.target.r === tr && p.target.c === tc) : wolfDashPlanForTarget(a, tr, tc);
       if (!plan) {
         addLog("猎人心流：该方向没有合法冲刺落点。");
         render();
         return;
       }
-      const stage = a.wolfDashStage || 0;
       if (stage === 0) {
         const cur = skillUsesLeft(a, activeSkillIdx);
         if (cur !== Infinity) setSkillUsesLeft(a, activeSkillIdx, Math.max(0, cur - 1));
       }
       consumedHere = true;
-      if (plan.hit) {
+      if (stage === 1) {
+        const seen = new Set();
+        let hitCount = 0;
+        for (const [rr, cc] of plan.path) {
+          const v = unitAt(rr, cc);
+          if (!v || v === a || v.player === a.player || seen.has(v.uid)) continue;
+          seen.add(v.uid);
+          applyDamage(v, 1, "skill", a);
+          hitCount++;
+        }
+        addLog("🐺 猎人心流第二段沿敌人十字架冲刺，命中 " + hitCount + " 名敌人，各造成 1 点伤害。");
+      } else if (plan.hit) {
         applyDamage(plan.hit.unit, 1, "skill", a);
-        addLog("🐺 猎人心流" + (stage ? "第二段" : "第一段") + "命中 " + label(plan.hit.unit) + "，造成 1 点伤害。");
+        addLog("🐺 猎人心流第一段命中 " + label(plan.hit.unit) + "，造成 1 点伤害。");
       }
       const old = findPos(a);
       if (old && (old.r !== plan.dest.r || old.c !== plan.dest.c)) {
@@ -6003,23 +6075,26 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
         board[plan.dest.r][plan.dest.c] = a;
       }
       if (window.BFX) {
-        try { window.BFX.cast({ type: "wolfDash", heroId: "wolfking", caster: old || { r, c }, target: plan.target, path: plan.path, hit: !!plan.hit, stage: stage + 1 }); } catch (e) { /* ignore */ }
+        try { window.BFX.cast({ type: "wolfDash", heroId: "wolfking", caster: old || { r, c }, target: plan.target, path: plan.path, hit: !!plan.hit || stage === 1, stage: stage + 1 }); } catch (e) { /* ignore */ }
       }
       if (stage === 0 && plan.hit) {
         a.wolfDashStage = 1;
+        a.wolfDashAnchor = { r: plan.hit.r, c: plan.hit.c, uid: plan.hit.unit ? plan.hit.unit.uid : null };
         skillTargets = [];
         dashOptions = [];
         computeSkillTargets();
         if (skillTargets.length) {
           skillMode = true;
-          addLog("🐺 选择十字方向进行第二段冲刺。");
+          addLog("🐺 以命中的敌人为中心，选择十字架方向进行第二段冲刺。");
           render();
           return;
         }
         a.wolfDashStage = 0;
+        a.wolfDashAnchor = null;
         addLog("🐺 第一段命中后没有可用的第二段方向。");
       } else {
         a.wolfDashStage = 0;
+        a.wolfDashAnchor = null;
         addLog("🐺 猎人心流冲刺结束。");
       }
       break;
@@ -7731,6 +7806,11 @@ function activateSkill(idx) {
   if (phase !== "battle" || !selected) return;
   const u = board[selected.r][selected.c];
   if (!u || u.player !== currentPlayer) return;
+  if (wolfChainBlockedFor(u)) {
+    addLog("猎人心流：本回合只能由满月狼王继续普通攻击或转换形态。");
+    render();
+    return;
+  }
   if (dragonPendingFor(u.player)) {
     addLog("请先选择龙魂觉醒形态（冰龙 / 火龙）。");
     render();
@@ -7775,6 +7855,7 @@ function activateSkill(idx) {
     const fromHumanChain = isWolfHuman(u) && !!u.wolfAttackChain;
     u.wolfForm = nextForm;
     u.wolfDashStage = 0;
+    u.wolfDashAnchor = null;
     // 人形态普攻记录 / 刷新机会跨形态保留；切回人形态仍不能改打移动或其他技能。
     if (nextForm === "human") {
       if (u.wolfExtraUsed && !turnActionUsed && turnActorUid === u.uid) {
@@ -9818,8 +9899,8 @@ function updatePanel() {
     undoBtn.classList.toggle("hidden", phase === "over");
     undoBtn.disabled = gameMode === "online" ? !onlineCanUndo : (undoLocked || !history || !history.length || history.length <= historyBase);
     undoBtn.title = gameMode === "online"
-      ? (onlineCanUndo ? "联机悔棋：回退本回合上一步" : "本回合已触发龙魂判定，不能悔棋")
-      : (undoLocked ? "本回合已触发龙魂判定，不能悔棋" : "悔棋：回退到上一步");
+      ? (onlineCanUndo ? "联机悔棋：回退本回合上一步" : "本回合已锁定悔棋")
+      : (undoLocked ? "本回合已锁定悔棋" : "悔棋：回退到上一步");
   }
   const mustAct = phase === "battle" && turnActionsLeft === turnActionsMax && hasAnyAction(currentPlayer) && hasAnyMove(currentPlayer);
   skipBtn.disabled = mustAct;
@@ -10294,9 +10375,9 @@ function aiSkillScore(u, s, pos, rr, cc, w) {
     }
     case "wolfhunter": {
       if (u.wolfForm !== "wolf") return null;
-      const plan = wolfDashPlanForTarget(u, rr, cc);
+      const plan = wolfDashPlanForTarget(u, rr, cc, u.wolfDashStage || 0);
       if (!plan) return null;
-      if (plan.hit) {
+      if (plan.hit || (u.wolfDashStage || 0) === 1) {
         const kill = plan.hit.unit.hp <= 1;
         return w.dmgW + (kill ? w.killW : 0) + 14;
       }
@@ -12478,6 +12559,7 @@ window.GameAPI = {
         wolfAttackChain: !!spec.wolfAttackChain,
         wolfActionsLeft: spec.wolfActionsLeft || 0,
         wolfDashStage: spec.wolfDashStage || 0,
+        wolfDashAnchor: spec.wolfDashAnchor ? { r: spec.wolfDashAnchor.r, c: spec.wolfDashAnchor.c, uid: spec.wolfDashAnchor.uid || null } : null,
         wolfShiftGrantTurn: spec.wolfShiftGrantTurn || 0,
         wolfExtraUsed: !!spec.wolfExtraUsed,
         wolfKillRefresh: !!spec.wolfKillRefresh,

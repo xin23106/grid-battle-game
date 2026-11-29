@@ -603,6 +603,11 @@ const isUnit = (cell) => !!cell && !cell.sword && !cell.pillar && !cell.hammer &
 const isTitanS = (u) => !!(u && !u.sword && u.size === 2);
 const isWolfkingS = (u) => !!(u && u.heroId === "wolfking");
 const isWolfHumanS = (u) => isWolfkingS(u) && u.wolfForm !== "wolf";
+function wolfChainBlockedForS(s, u) {
+  if (!s || !s.turnActorUid || !u) return false;
+  const actor = findUnitByUidS(s, s.turnActorUid);
+  return !!(actor && isWolfkingS(actor) && actor.wolfAttackChain && actor.uid !== u.uid);
+}
 function findUnitByUidS(s, uid) {
   if (uid == null) return null;
   for (let r = 0; r < SIZE; r++) for (let c = 0; c < SIZE; c++) {
@@ -1845,8 +1850,40 @@ function wolfDashPlansS(s, u) {
   }
   return out;
 }
-function wolfDashPlanForTargetS(s, u, tr, tc) {
-  const plans = wolfDashPlansS(s, u);
+function wolfSecondPlansS(s, u) {
+  const anchor = u && u.wolfDashAnchor;
+  const p = findPos(s, u);
+  if (!anchor || !p) return [];
+  const out = [];
+  for (const [dr, dc] of DIRS) {
+    for (let k = 1; k <= 2; k++) {
+      const rr = anchor.r + dr * k, cc = anchor.c + dc * k;
+      if (!inB(rr, cc)) break;
+      if (rr === p.r && cc === p.c) continue;
+      const raw = s.board[rr][cc];
+      const t = unitAtS(s, rr, cc);
+      let dest = null, hit = null;
+      if (!raw) {
+        dest = { r: rr, c: cc };
+      } else if (t && t.player !== u.player) {
+        const prev = k === 1 ? anchor : { r: anchor.r + dr * (k - 1), c: anchor.c + dc * (k - 1) };
+        if (prev.r === p.r && prev.c === p.c) dest = { r: p.r, c: p.c };
+        else if (prev.r === anchor.r && prev.c === anchor.c) dest = { r: p.r, c: p.c };
+        else if (!s.board[prev.r][prev.c]) dest = prev;
+        else dest = { r: p.r, c: p.c };
+        hit = { unit: t, r: rr, c: cc };
+      } else {
+        continue;
+      }
+      const path = [];
+      for (let i = 0; i <= k; i++) path.push([anchor.r + dr * i, anchor.c + dc * i]);
+      out.push({ dir: [dr, dc], path, dest, hit, target: { r: rr, c: cc }, anchor: { r: anchor.r, c: anchor.c } });
+    }
+  }
+  return out;
+}
+function wolfDashPlanForTargetS(s, u, tr, tc, stage) {
+  const plans = stage === 1 ? wolfSecondPlansS(s, u) : wolfDashPlansS(s, u);
   return plans.find((p) => p.target.r === tr && p.target.c === tc) ||
     plans.find((p) => (p.hit && p.hit.r === tr && p.hit.c === tc) || (p.dest.r === tr && p.dest.c === tc)) || null;
 }
@@ -2415,6 +2452,7 @@ function beginTurn(s) {
       u.wolfHumanTargets = [];
       u.wolfAttackChain = false;
       u.wolfDashStage = 0;
+      u.wolfDashAnchor = null;
       u.wolfShiftGrantTurn = 0;
       u.wolfExtraUsed = false;
       u.wolfKillRefresh = false;
@@ -2747,7 +2785,7 @@ function applyAction(state, player, action) {
                       size: 1, titanTurns: 0, hammerBuff: false,
                       guardMark: null, bondTargetUid: null, bondGuardianUid: null,
                       elementsUsed: [], soulDebt: 0, inheritedElement: null, inheritedElementUsed: false, elementLegacyUsed: false, waterGuard: null,
-                      wolfForm: "human", wolfHumanTargets: [], wolfAttackChain: false, wolfActionsLeft: 0, wolfDashStage: 0, wolfShiftGrantTurn: 0, wolfExtraUsed: false, wolfKillRefresh: false,
+                      wolfForm: "human", wolfHumanTargets: [], wolfAttackChain: false, wolfActionsLeft: 0, wolfDashStage: 0, wolfDashAnchor: null, wolfShiftGrantTurn: 0, wolfExtraUsed: false, wolfKillRefresh: false,
                       dragonForm: "human", dragonPending: false, dragonAwakened: false, dragonHumanUses: 1, dragonDragonUses: 1,
                       facing: player === 1 ? [0, 1] : [0, -1], rbStage: 0, rbBlade: null, rbDir: null, crowForm: null,
                       copiedSkill: null, copiedUses: 0, copiedFrom: null,
@@ -2791,7 +2829,7 @@ function applyAction(state, player, action) {
   };
   if (act === "undo") {
     if (s.phase !== "battle") return err("当前阶段不能悔棋");
-    if (s.undoLocked) return err("本回合已触发龙魂判定，不能悔棋");
+    if (s.undoLocked) return err("本回合已触发不可悔棋的行动（龙魂判定 / 猎人心流等），不能悔棋");
     if (!s._undo || !s._undo.length) return err("没有可悔棋的步骤");
     const keepLog = s.log, keepSeq = s.logSeq;
     const snap = JSON.parse(s._undo.pop());
@@ -2928,6 +2966,7 @@ function applyAction(state, player, action) {
   }
 
   if (act === "move") {
+    if (wolfChainBlockedForS(s, u)) return err("猎人心流：本回合只能由满月狼王继续普通攻击或转换形态");
     if (isWolfkingS(u) && u.wolfAttackChain) return err("猎人心流：本回合只能继续普通攻击或转换形态");
     if (isGrabbed(u)) return err("该英雄处于【抓取】状态，无法行动");
     if (isRooted(u)) return err("该英雄处于【定身】状态，无法移动");
@@ -2981,6 +3020,7 @@ function applyAction(state, player, action) {
   }
 
   if (act === "attack") {
+    if (wolfChainBlockedForS(s, u)) return err("猎人心流：本回合只能由满月狼王继续普通攻击或转换形态");
     if (isGrabbed(u)) return err("该英雄处于【抓取】状态，无法行动");
     const wolfHumanChain = isWolfHumanS(u) && u.wolfAttackChain;
     if (!canActNow(s, u) && !wolfHumanChain) return err("本回合已经行动过了");
@@ -2995,6 +3035,7 @@ function applyAction(state, player, action) {
       u.wolfHumanTargets = u.wolfHumanTargets || [];
       if (!u.wolfHumanTargets.includes(t.uid)) u.wolfHumanTargets.push(t.uid);
       u.wolfAttackChain = true;
+      s.undoLocked = true; // 穿越普攻的目标记录不能通过悔棋清除
     }
     if (isTitanS(u)) {
       const pair = titanPairForS(s, u, r, c);
@@ -3083,6 +3124,7 @@ function applyAction(state, player, action) {
   }
 
   if (act === "skill") {
+    if (wolfChainBlockedForS(s, u)) return err("猎人心流：本回合只能由满月狼王继续普通攻击或转换形态");
     if (isGrabbed(u)) return err("该英雄处于【抓取】状态，无法行动");
     if (isSilenced(u)) return err("该英雄处于【沉默】状态，无法使用技能");
     const idx = action.idx || 0;
@@ -3172,6 +3214,7 @@ function applyAction(state, player, action) {
       const fromHumanChain = isWolfHumanS(u) && !!u.wolfAttackChain;
       u.wolfForm = nextForm;
       u.wolfDashStage = 0;
+      u.wolfDashAnchor = null;
       // 人形态普攻记录 / 刷新机会跨形态保留；切回人形态仍不能改打移动或其他技能。
       if (nextForm === "human") {
         if (u.wolfExtraUsed && !s.turnActionUsed && s.turnActorUid === u.uid) {
@@ -3192,16 +3235,27 @@ function applyAction(state, player, action) {
       slog(s, "🌙 " + uname(s, u) + " 转换为" + (nextForm === "wolf" ? "【狼形态】" : "【人形态】"));
     } else if (sk.type === "wolfhunter") {
       if (u.wolfForm !== "wolf") return err("猎人心流（人形态）是被动技能");
-      const plan = wolfDashPlanForTargetS(s, u, r, c);
-      if (!plan) return err("猎人心流：该方向没有合法冲刺落点");
       const stage = u.wolfDashStage || 0;
+      const plan = wolfDashPlanForTargetS(s, u, r, c, stage);
+      if (!plan) return err("猎人心流：该方向没有合法冲刺落点");
       if (stage === 0) {
         setSkillUses(s, u, idx, Math.max(0, skillUsesLeft(s, u, idx) - 1));
       }
       consumedHere = true;
-      if (plan.hit) {
+      if (stage === 1) {
+        const seen = new Set();
+        let hitCount = 0;
+        for (const [rr, cc] of plan.path) {
+          const v = unitAtS(s, rr, cc);
+          if (!v || v === u || v.player === player || seen.has(v.uid)) continue;
+          seen.add(v.uid);
+          applyDamage(s, v, 1, u);
+          hitCount++;
+        }
+        slog(s, "🐺 猎人心流第二段沿敌人十字架冲刺，命中 " + hitCount + " 名敌人，各造成 1 点伤害");
+      } else if (plan.hit) {
         applyDamage(s, plan.hit.unit, 1, u);
-        slog(s, "🐺 猎人心流" + (stage ? "第二段" : "第一段") + "命中 " + uname(s, plan.hit.unit) + "，造成 1 点伤害");
+        slog(s, "🐺 猎人心流第一段命中 " + uname(s, plan.hit.unit) + "，造成 1 点伤害");
       }
       const old = findPos(s, u);
       if (old && (old.r !== plan.dest.r || old.c !== plan.dest.c)) {
@@ -3210,11 +3264,13 @@ function applyAction(state, player, action) {
       }
       if (stage === 0 && plan.hit) {
         u.wolfDashStage = 1;
-        slog(s, "🐺 请选择第二段冲刺方向", { only: player });
+        u.wolfDashAnchor = { r: plan.hit.r, c: plan.hit.c, uid: plan.hit.unit ? plan.hit.unit.uid : null };
+        slog(s, "🐺 以命中的敌人为中心，请选择十字架第二段冲刺方向", { only: player });
         if (checkVictory(s)) return { ok: true, state: s };
         return { ok: true, state: s };
       }
       u.wolfDashStage = 0;
+      u.wolfDashAnchor = null;
       slog(s, "🐺 猎人心流冲刺结束");
     } else if (sk.type === "wolffullmoon") {
       if (u.wolfForm === "wolf") return err("满月（狼形态）是被动技能");
