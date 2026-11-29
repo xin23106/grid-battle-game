@@ -3275,3 +3275,87 @@ html, body {
   .dragon-choice-card h2 { font-size: 24px; }
   .dragon-choice-options { grid-template-columns: 1fr; gap: 10px; }
 }
+
+/* ---------------- 请神令：神技抽取面板 ---------------- */
+.divine-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 225;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: radial-gradient(circle at 50% 35%, rgba(250, 204, 21, .16), rgba(2, 6, 23, .86) 58%, rgba(2, 6, 23, .95));
+  backdrop-filter: blur(5px);
+}
+.divine-panel {
+  width: min(900px, 96vw);
+  max-height: 90vh;
+  overflow: auto;
+  border: 1px solid rgba(250, 204, 21, .45);
+  border-radius: 22px;
+  padding: 26px;
+  background:
+    radial-gradient(circle at 20% 0%, rgba(250, 204, 21, .16), transparent 36%),
+    radial-gradient(circle at 80% 0%, rgba(168, 85, 247, .18), transparent 38%),
+    linear-gradient(155deg, rgba(15, 23, 42, .98), rgba(30, 41, 59, .97));
+  box-shadow: 0 26px 80px rgba(0, 0, 0, .65), inset 0 1px 0 rgba(255, 255, 255, .12);
+  color: #e2e8f0;
+  animation: divineIn .42s cubic-bezier(.2, .8, .2, 1);
+}
+.divine-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.divine-head b { display: block; color: #fef3c7; font-size: 25px; letter-spacing: .16em; text-shadow: 0 0 20px rgba(250, 204, 21, .35); }
+.divine-head span { display: block; margin-top: 4px; color: #94a3b8; font-size: 11px; letter-spacing: .12em; }
+.divine-cancel {
+  border: 1px solid rgba(148, 163, 184, .35);
+  border-radius: 10px;
+  padding: 7px 12px;
+  color: #cbd5e1;
+  background: rgba(15, 23, 42, .7);
+  cursor: pointer;
+}
+.divine-cancel:hover { border-color: #fde68a; color: #fef3c7; }
+.divine-sub { margin: 12px 0 18px; color: #cbd5e1; font-size: 13px; line-height: 1.6; }
+.divine-list { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.divine-card {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: auto 1fr;
+  gap: 8px 12px;
+  text-align: left;
+  border: 1px solid rgba(250, 204, 21, .28);
+  border-radius: 16px;
+  padding: 16px;
+  color: #e2e8f0;
+  background: linear-gradient(150deg, rgba(30, 41, 59, .82), rgba(15, 23, 42, .82));
+  cursor: pointer;
+  transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease;
+}
+.divine-card:hover, .divine-card:focus-visible {
+  transform: translateY(-3px);
+  border-color: #fde68a;
+  box-shadow: 0 12px 32px rgba(250, 204, 21, .18);
+  outline: none;
+}
+.divine-card-source { grid-column: 1 / -1; display: flex; align-items: center; gap: 7px; color: #fde68a; font-size: 12px; }
+.divine-card-source b { font-size: 17px; filter: drop-shadow(0 0 8px rgba(250, 204, 21, .45)); }
+.divine-card-source em { font-style: normal; color: #cbd5e1; }
+.divine-card-icon { width: 42px; height: 42px; display: grid; place-items: center; border-radius: 12px; color: #fde68a; background: rgba(250, 204, 21, .1); border: 1px solid rgba(250, 204, 21, .24); }
+.divine-card-icon svg { width: 25px; height: 25px; }
+.divine-card-main { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.divine-card-main strong { color: #f8fafc; font-size: 15px; }
+.divine-card-main small { color: #fde68a; font-size: 11px; }
+.divine-card-main em { color: #cbd5e1; font-style: normal; font-size: 12px; line-height: 1.6; }
+@keyframes divineIn {
+  from { opacity: 0; transform: translateY(16px) scale(.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@media (max-width: 680px) {
+  .divine-panel { padding: 20px 14px; }
+  .divine-list { grid-template-columns: 1fr; gap: 10px; }
+}
+.divine-source-portrait { width: 28px; height: 28px; display: inline-grid; place-items: center; border-radius: 50%; overflow: hidden; background: rgba(250, 204, 21, .12); flex: 0 0 auto; }
+.divine-source-portrait .hero-art-wrap, .divine-source-portrait .hero-figure-wrap { width: 100%; height: 100%; }
+.divine-source-portrait .hero-aura, .divine-source-portrait .hero-particle-field { display: none; }
+.divine-skill-glyph { position: absolute; left: 2px; bottom: 2px; width: 14px; height: 14px; display: grid; place-items: center; color: #fde68a; filter: drop-shadow(0 0 5px rgba(250, 204, 21, .8)); pointer-events: none; }
+.divine-skill-glyph .skill-glyph { width: 13px; height: 13px; color: currentColor; }
+.chip.divine-skill { color: #fde68a; border-color: rgba(250, 204, 21, .4); background: rgba(250, 204, 21, .08); }

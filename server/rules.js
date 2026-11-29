@@ -31,7 +31,8 @@ function drawTalismanChoiceS() {
   return out;
 }
 function ordinaryTalismansS() {
-  return TALISMANS.filter((t) => t && t.id !== "omni" && t.effect !== "omni");
+  // 请神令需要两阶段选技能，不能作为全能锦囊的单阶段转化目标。
+  return TALISMANS.filter((t) => t && t.id !== "omni" && t.effect !== "omni" && t.effect !== "divine");
 }
 function talismanCanRefreshUnitS(u) {
   if (!u || u.sword) return false;
@@ -63,8 +64,11 @@ function heroSkills(def) {
 /* 单位实际技能：原始 + 窃神复制技能（追加末尾） */
 function unitSkills(u) {
   const base = u ? heroSkills(heroDef(u.heroId)) : [];
-  if (!u || !u.copiedSkill) return base;
-  return base.concat([u.copiedSkill]);
+  if (!u) return base;
+  const extra = [];
+  if (u.copiedSkill) extra.push(u.copiedSkill);
+  if (u.divineSkill) extra.push(u.divineSkill);
+  return extra.length ? base.concat(extra) : base;
 }
 function isPassiveSkillS(s) {
   return !!(s && s.type === "passive");
@@ -81,9 +85,10 @@ function heroPassivesS(def) {
 function heroPassivesForUnitS(u) {
   if (!u) return [];
   const out = heroPassivesS(heroDef(u.heroId)).slice();
-  const cp = u.copiedSkill;
-  if (cp && isPassiveSkillS(cp)) {
-    if (!out.some((p) => p && p.name === cp.name)) out.push(cp);
+  for (const cp of [u.copiedSkill, u.divineSkill]) {
+    if (cp && isPassiveSkillS(cp)) {
+      if (!out.some((p) => p && p.name === cp.name)) out.push(cp);
+    }
   }
   return out;
 }
@@ -110,11 +115,82 @@ function hasPassiveEffectS(u, heroId, passiveName) {
     return ps.some((p) => !passiveName || (p && p.name === passiveName)) ||
       (!passiveName ? known.length > 0 : known.indexOf(passiveName) >= 0);
   }
-  const cp = u.copiedSkill;
-  if (!cp || !isPassiveSkillS(cp)) return false;
-  if (u.copiedFrom && u.copiedFrom.heroId === heroId && (!passiveName || cp.name === passiveName)) return true;
+  for (const [cp, from] of [[u.copiedSkill, u.copiedFrom], [u.divineSkill, u.divineFrom]]) {
+    if (!cp || !isPassiveSkillS(cp)) continue;
+    if (from && from.heroId === heroId && (!passiveName || cp.name === passiveName)) return true;
+  }
   return false;
 }
+/* ---------------- 请神令：未登场英雄技能池 / 技能赋予 ---------------- */
+const DIVINE_BLOCKED_TYPES_S = new Set(["wolfshift", "wolfhunter", "wolffullmoon", "dragoncharge", "steal"]);
+const DIVINE_PASSIVE_NAMES_S = new Set(["锻剑", "龙魂", "龙胆", "孤胆", "狂化", "暗杀", "鬼雄", "天眼"]);
+const divineSkillKeyS = (heroId, name) => String(heroId || "") + "::" + String(name || "");
+function divineSeenHeroIdsS(s) {
+  const seen = new Set();
+  for (const p of [1, 2]) for (const id of ((s.placed && s.placed[p]) || [])) seen.add(id);
+  for (const u of unitsOf(s, 1).concat(unitsOf(s, 2))) seen.add(u.heroId);
+  for (const g of (s.graveyard || [])) seen.add(g.heroId);
+  return seen;
+}
+function divineExistingKeysS(s) {
+  const keys = new Set();
+  for (const u of unitsOf(s, 1).concat(unitsOf(s, 2))) {
+    if (u.copiedSkill && u.copiedFrom) keys.add(divineSkillKeyS(u.copiedFrom.heroId, u.copiedSkill.name));
+    if (u.divineSkill && u.divineFrom) keys.add(divineSkillKeyS(u.divineFrom.heroId, u.divineSkill.name));
+  }
+  return keys;
+}
+function divineSkillPoolS(s) {
+  const seen = divineSeenHeroIdsS(s);
+  const existing = divineExistingKeysS(s);
+  const pool = [];
+  for (const h of HEROES) {
+    if (!h || seen.has(h.id)) continue;
+    const skills = heroSkills(h).slice();
+    for (const p of heroPassivesS(h)) {
+      const np = normalizePassiveSkillS(p);
+      if (np) skills.push(np);
+    }
+    for (const sk of skills) {
+      if (!sk || !sk.type) continue;
+      if (DIVINE_BLOCKED_TYPES_S.has(sk.type)) continue;
+      if (sk.type === "passive" && !DIVINE_PASSIVE_NAMES_S.has(sk.name)) continue;
+      if (existing.has(divineSkillKeyS(h.id, sk.name))) continue;
+      pool.push({
+        skill: JSON.parse(JSON.stringify(sk)),
+        sourceHeroId: h.id,
+        sourceHeroName: h.name,
+        sourceHeroIcon: h.icon,
+        skillName: sk.name,
+        passive: sk.type === "passive",
+      });
+    }
+  }
+  return pool;
+}
+function drawDivineOfferS(s, player) {
+  const pool = divineSkillPoolS(s);
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return { player, options: pool.slice(0, 2) };
+}
+function grantDivineSkillS(s, u, opt) {
+  if (!u || !opt || !opt.skill) return false;
+  const sk = JSON.parse(JSON.stringify(opt.skill));
+  if (!sk.type) sk.type = "passive";
+  u.divineSkill = sk;
+  u.divineUses = sk.uses == null ? 9999 : sk.uses;
+  u.divineFrom = {
+    heroId: opt.sourceHeroId,
+    name: opt.sourceHeroName || opt.sourceHeroId,
+    skillName: sk.name,
+    passive: sk.type === "passive",
+  };
+  return true;
+}
+
 /* 镜影·镜像分身范围（与雷电之主·雷霆万钧一致） */
 function mirrorSummonCellsS(s, u, r, c) {
   const cand = [];
@@ -380,7 +456,8 @@ function skillUsesLeft(s, u, idx) {
     return v == null ? 1 : v;
   }
   if (sk.uses == null) return 9999;
-  if (u && u.copiedSkill && idx === skills.length - 1) return u.copiedUses != null ? u.copiedUses : sk.uses;
+  if (u && u.divineSkill && sk === u.divineSkill) return u.divineUses != null ? u.divineUses : sk.uses;
+  if (u && u.copiedSkill && sk === u.copiedSkill) return u.copiedUses != null ? u.copiedUses : sk.uses;
   if (skills.length === 1) return u.usesLeft;
   return u.usesArr && u.usesArr[idx] != null ? u.usesArr[idx] : sk.uses;
 }
@@ -395,7 +472,8 @@ function setSkillUses(s, u, idx, v) {
     else u.dragonHumanUses = v;
     return;
   }
-  if (u && u.copiedSkill && idx === skills.length - 1) { u.copiedUses = v; return; }
+  if (sk0 && u && u.divineSkill && sk0 === u.divineSkill) { u.divineUses = v; return; }
+  if (sk0 && u && u.copiedSkill && sk0 === u.copiedSkill) { u.copiedUses = v; return; }
   if (skills.length === 1) { u.usesLeft = v; return; }
   u.usesArr = u.usesArr || [];
   u.usesArr[idx] = v;
@@ -1449,7 +1527,7 @@ function createState() {
            toPlace: PER_PLAYER, placed: { 1: [], 2: [] }, pools: cardSlotsPools(cardSlots), cardSlots, turnActionUsed: false,
            turnActionsMax: 1, turnActionsLeft: 1, turnActorUid: 0, empowerTurnActive: false, undoLocked: false,
            talisman: { 1: drawTalismanId(), 2: null }, talismanUsed: { 1: false, 2: false }, wildcards: cardSlotsWildcards(cardSlots),
-           talismanChoice: { player: 2, options: p2Options, done: false },
+           talismanChoice: { player: 2, options: p2Options, done: false }, divineOffer: null,
            assaultPlayer: 0, guardPlayer: 0, extraMoves: 0, extraTurnPending: false, graveyard: [], mists: {}, blackFlames: {}, elementFields: [], elementFieldSeq: 0, meteors: [], meteorSeq: 0, crosses: [], crossSeq: 0,
            timeAnchors: [], timeAnchorSeq: 0, holyDomains: [], holyDomainSeq: 0,
            stats: { damage: { 1: 0, 2: 0 }, kills: { 1: 0, 2: 0 }, startedAt: 0, endedAt: 0, lastKiller: null },
@@ -2769,6 +2847,7 @@ function applyAction(state, player, action) {
                       dragonForm: "human", dragonPending: false, dragonAwakened: false, dragonHumanUses: 1, dragonDragonUses: 1,
                       facing: player === 1 ? [0, 1] : [0, -1], rbStage: 0, rbBlade: null, rbDir: null, crowForm: null,
                       copiedSkill: null, copiedUses: 0, copiedFrom: null,
+                      divineSkill: null, divineUses: 0, divineFrom: null,
                       usesArr: heroSkills(def).map((sk) => (sk.uses == null ? 9999 : sk.uses)) };
     s.placed[player].push(heroId);
     if (s.cardSlots && s.cardSlots[player]) {
@@ -2842,9 +2921,41 @@ function applyAction(state, player, action) {
       t = chosen;
       omniUsed = true;
     }
-    pushUndo();
     const to = action.to || {};
     const hasTo = to.r != null && to.c != null;
+    if (t.effect === "divine") {
+      // 第一阶段：服务器抽取候选技能并等待玩家选择；此阶段不消耗锦囊。
+      if (action.choice == null && !hasTo) {
+        if (s.divineOffer) {
+          if (s.divineOffer.player === player) return { ok: true, state: s };
+          return err("另一名玩家的请神令尚未完成");
+        }
+        const offer = drawDivineOfferS(s, player);
+        if (!offer.options.length) return err("请神令：当前没有可抽取的未登场英雄技能");
+        s.divineOffer = offer;
+        slog(s, "📜 请神令抽取了两个神技，等待玩家选择", { only: player });
+        return { ok: true, state: s };
+      }
+      // 第二阶段：校验候选、目标与重复赋予，然后正式消耗锦囊。
+      const offer = s.divineOffer;
+      if (!offer || offer.player !== player) return err("请神令：请先抽取神技");
+      const ci = action.choice == null ? -1 : (action.choice | 0);
+      const opt = ci >= 0 && ci < offer.options.length ? offer.options[ci] : null;
+      if (!opt) return err("请神令：请选择抽取到的神技");
+      const u = hasTo && inB(to.r, to.c) ? s.board[to.r][to.c] : null;
+      if (!isUnit(u) || isMirrorS(u) || u.sword || u.player !== player) return err("请神令：请选择一名己方存活英雄");
+      if (u.divineSkill) return err("请神令：该英雄已经获得过请神令技能");
+      if (divineExistingKeysS(s).has(divineSkillKeyS(opt.sourceHeroId, opt.skillName))) {
+        return err("请神令：该技能已经通过复制 / 请神令获得，不能重复赋予");
+      }
+      pushUndo();
+      grantDivineSkillS(s, u, opt);
+      s.divineOffer = null;
+      s.talismanUsed[player] = true;
+      slog(s, "📜 玩家" + player + " 使用【请神令】：获得【" + opt.skillName + "】（" + opt.sourceHeroName + "），赋予 " + uname(s, u) + " 并独立计算次数");
+      return { ok: true, state: s };
+    }
+    pushUndo();
     switch (t.effect) {
       case "assault": s.assaultPlayer = player; slog(s, "🔥 本回合玩家" + player + " 造成的伤害 +1"); break;
       case "march": s.extraTurnPending = true; slog(s, "🐎 玩家" + player + " 本回合结束后获得一个额外回合"); break;
@@ -2900,7 +3011,10 @@ function applyAction(state, player, action) {
                       facing: player === 1 ? [0, 1] : [0, -1], rbStage: 0, rbBlade: null, rbDir: null, crowForm: null,
                       copiedSkill: rec.copiedSkill ? JSON.parse(JSON.stringify(rec.copiedSkill)) : null,
                       copiedUses: rec.copiedUses != null ? rec.copiedUses : 0,
-                      copiedFrom: rec.copiedFrom ? JSON.parse(JSON.stringify(rec.copiedFrom)) : null };
+                      copiedFrom: rec.copiedFrom ? JSON.parse(JSON.stringify(rec.copiedFrom)) : null,
+                      divineSkill: rec.divineSkill ? JSON.parse(JSON.stringify(rec.divineSkill)) : null,
+                      divineUses: rec.divineUses != null ? rec.divineUses : 0,
+                      divineFrom: rec.divineFrom ? JSON.parse(JSON.stringify(rec.divineFrom)) : null };
         }
         if (!revived.statuses) revived.statuses = {};
         // 鹰佐：复活不恢复未完成的雷鸣刀连招

@@ -30,15 +30,16 @@
     allyWounded: "一名生命未满的己方英雄",
     allyAlive: "一名己方存活英雄",
     deadAlly: "一名已阵亡的己方英雄（需有合法复活格）",
+    divine: "先二选一获得神技，再选择一名己方存活英雄",
     omni: "先选择一张普通锦囊，再按该锦囊规则选择目标",
   };
   const TALISMAN_CAT = {
     assault: "攻击强化", revive: "复活", march: "额外回合", refresh: "技能",
-    guard: "防御", heal: "恢复", omni: "万能转化",
+    guard: "防御", heal: "恢复", divine: "请神", omni: "万能转化",
   };
   const TALISMAN_THEME = {
     assault: "atk", revive: "life", march: "march", refresh: "arcane",
-    guard: "guard", heal: "life", omni: "omni",
+    guard: "guard", heal: "life", divine: "divine", omni: "omni",
   };
 
   const RANGE_BY_TYPE = {
@@ -247,6 +248,12 @@
       summary: "区分“自身行动回合”“完整回合”“对手行动回合”，状态按各自时机递减。",
       body: "标注为“自身行动回合”的状态，通常在该英雄自己的回合开始或结束时递减；标注为“完整回合 / 完整对手回合”的效果，则跨过双方行动才计数。冰封会让目标跳过下一个回合，陨星在天罚施放后的 2 个完整对手行动回合后坠落。护盾层在自己回合开始时结算；控制状态在目标回合结束时递减。",
       example: "鸦天狗持续 3 个自身行动回合，额外回合不会按真实自身回合推进；天罚在 2 个完整对手回合后才落地。",
+    },
+    {
+      id: "divine-talisman", icon: "📜", title: "请神令·技能赋予",
+      summary: "从尚未登场英雄的技能中二选一，赋予己方存活英雄，不覆盖原技能。",
+      body: "请神令从本局尚未登场的英雄所拥有的技能中随机抽取两个（不足两个时按实际数量展示），玩家选择一个后指定一名己方存活英雄。被赋予技能会追加在目标原有技能之外，独立计算使用次数，不覆盖/替换原技能；被动技能按被动规则生效。已被其他机制复制或临时获得的同名技能不会再次进入候选，也不能重复赋予同一技能。需要特殊形态或前置状态的技能会经过兼容性过滤，避免赋予后无法使用或破坏机制。联机抽取与赋予以服务端结果为准，断线重连保留技能及剩余次数。",
+      example: "请神令抽到【横扫】与【龙胆】，玩家选择【横扫】并赋予骑士；骑士保留原技能，同时获得独立的横扫次数。",
     },
     {
       id: "dragonknight-awakening", icon: "🐉", title: "龙骑士·龙魂觉醒",
@@ -610,7 +617,8 @@
     if (t.effect === "refresh") return ["技能次数 → 上限"];
     if (t.effect === "guard") return ["每次伤害 −1"];
     if (t.effect === "heal") return ["恢复 " + (t.heal == null ? 2 : t.heal) + " HP"];
-    if (t.effect === "omni") return ["普通锦囊 ×" + TALISMAN_LIST().filter((x) => x.effect !== "omni").length];
+    if (t.effect === "divine") return ["未登场技能 ×2 → 赋予 1 名友军"];
+    if (t.effect === "omni") return ["普通锦囊 ×" + TALISMAN_LIST().filter((x) => x.effect !== "omni" && x.effect !== "divine").length];
     return ["按完整效果结算"];
   }
   function talismanTheme(t) {
@@ -655,7 +663,7 @@
   }
   function talismanDetailHTML(t) {
     const theme = talismanTheme(t);
-    const ordinary = TALISMAN_LIST().filter((x) => x.effect !== "omni");
+    const ordinary = TALISMAN_LIST().filter((x) => x.effect !== "omni" && x.effect !== "divine");
     const pool = t.effect === "omni"
       ? '<section class="cx-talisman-pool"><div class="cx-talisman-pool-head"><b>可转化的普通锦囊</b><span>动态读取当前配置 · 共 ' + ordinary.length + " 张</span></div>" +
         '<div class="cx-talisman-pool-grid">' + ordinary.map((x) =>

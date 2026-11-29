@@ -177,6 +177,8 @@ let talismanUsed = { 1: false, 2: false }; // 是否已使用
 let talismanMode = null;               // 正在选择目标的锦囊 id
 let talismanTargets = [];              // 当前锦囊的可选目标格
 let omniPendingChoice = null;          // 全能锦囊等待目标选择时，已选中的普通锦囊 id
+let divineOffer = null;                // 请神令：{ player, options, choice }
+let divineOfferDismissed = false;      // 请神令抽卡弹窗被主动关闭
 let onlineTalismanChoice = null;       // 联机后手开局锦囊二选一：{ player, options }
 let onlineTalismanChoicePending = false;
 let talismanChoiceModal = null;        // 二选一弹窗 DOM
@@ -1033,8 +1035,11 @@ function heroSkills(def) {
 function unitSkills(u) {
   const def = u ? heroDef(u.heroId) : null;
   const base = heroSkills(def);
-  if (!u || !u.copiedSkill) return base;
-  return base.concat([u.copiedSkill]);
+  if (!u) return base;
+  const extra = [];
+  if (u.copiedSkill) extra.push(u.copiedSkill);
+  if (u.divineSkill) extra.push(u.divineSkill);
+  return extra.length ? base.concat(extra) : base;
 }
 /* 当前正在操作的技能（默认为第 0 个） */
 function activeSkillOf(u) {
@@ -1056,9 +1061,10 @@ function normalizePassiveSkill(p) {
 function heroPassivesForUnit(u) {
   if (!u) return [];
   const out = heroPassives(heroDef(u.heroId)).slice();
-  const cp = u.copiedSkill;
-  if (cp && isPassiveSkill(cp)) {
-    if (!out.some((p) => p && p.name === cp.name)) out.push(cp);
+  for (const cp of [u.copiedSkill, u.divineSkill]) {
+    if (cp && isPassiveSkill(cp)) {
+      if (!out.some((p) => p && p.name === cp.name)) out.push(cp);
+    }
   }
   return out;
 }
@@ -1087,6 +1093,106 @@ function hydrateCopiedSkill(u) {
   if (!u.copiedSkill.condition && found.condition) u.copiedSkill.condition = found.condition;
   if (!u.copiedSkill.type && found.type) u.copiedSkill.type = found.type;
 }
+function hydrateDivineSkill(u) {
+  if (!u || !u.divineSkill || !u.divineFrom) return;
+  if (u.divineSkill.desc && u.divineSkill.condition) return;
+  const src = heroDef(u.divineFrom.heroId);
+  if (!src) return;
+  const pool = [src.skill].concat(src.extraSkills || []);
+  for (const p of (src.passives && src.passives.length ? src.passives : (src.passive ? [src.passive] : []))) pool.push(normalizePassiveSkill(p));
+  const found = pool.find((sk) => sk && sk.name === u.divineSkill.name);
+  if (!found) return;
+  if (!u.divineSkill.desc && found.desc) u.divineSkill.desc = found.desc;
+  if (!u.divineSkill.condition && found.condition) u.divineSkill.condition = found.condition;
+  if (!u.divineSkill.type && found.type) u.divineSkill.type = found.type;
+}
+/* ---------------- 请神令：未登场英雄技能池 / 技能赋予 ---------------- */
+const DIVINE_BLOCKED_TYPES = new Set(["wolfshift", "wolfhunter", "wolffullmoon", "dragoncharge", "steal"]);
+const DIVINE_PASSIVE_NAMES = new Set(["锻剑", "龙魂", "龙胆", "孤胆", "狂化", "暗杀", "鬼雄", "天眼"]);
+function divineSkillKey(heroId, name) {
+  return String(heroId || "") + "::" + String(name || "");
+}
+function divineSeenHeroIds() {
+  const seen = new Set();
+  for (const p of [1, 2]) for (const id of (placedIds[p] || [])) seen.add(id);
+  for (const u of unitsOf(1).concat(unitsOf(2))) seen.add(u.heroId);
+  for (const g of graveyard) seen.add(g.heroId);
+  return seen;
+}
+function divineExistingKeys() {
+  const keys = new Set();
+  for (const u of unitsOf(1).concat(unitsOf(2))) {
+    if (u.copiedSkill && u.copiedFrom) keys.add(divineSkillKey(u.copiedFrom.heroId, u.copiedSkill.name));
+    if (u.divineSkill && u.divineFrom) keys.add(divineSkillKey(u.divineFrom.heroId, u.divineSkill.name));
+  }
+  return keys;
+}
+function divineSkillPool(player) {
+  const seen = divineSeenHeroIds();
+  const existing = divineExistingKeys();
+  const pool = [];
+  for (const h of HEROES) {
+    if (!h || seen.has(h.id)) continue;
+    const skills = heroSkills(h).slice();
+    for (const p of heroPassives(h)) {
+      const np = normalizePassiveSkill(p);
+      if (np) skills.push(np);
+    }
+    for (const sk of skills) {
+      if (!sk || !sk.type) continue;
+      if (DIVINE_BLOCKED_TYPES.has(sk.type)) continue;
+      if (sk.type === "passive" && !DIVINE_PASSIVE_NAMES.has(sk.name)) continue;
+      if (existing.has(divineSkillKey(h.id, sk.name))) continue;
+      pool.push({
+        skill: JSON.parse(JSON.stringify(sk)),
+        sourceHeroId: h.id,
+        sourceHeroName: h.name,
+        sourceHeroIcon: h.icon,
+        skillName: sk.name,
+        passive: sk.type === "passive",
+      });
+    }
+  }
+  return pool;
+}
+function hydrateDivineOption(opt) {
+  if (!opt || !opt.skill) return opt;
+  const src = heroDef(opt.sourceHeroId);
+  if (!src) return opt;
+  const pool = [src.skill].concat(src.extraSkills || []);
+  for (const p of (src.passives && src.passives.length ? src.passives : (src.passive ? [src.passive] : []))) pool.push(normalizePassiveSkill(p));
+  const found = pool.find((sk) => sk && sk.name === (opt.skillName || opt.skill.name));
+  if (!found) return opt;
+  if (!opt.skill.desc && found.desc) opt.skill.desc = found.desc;
+  if (!opt.skill.condition && found.condition) opt.skill.condition = found.condition;
+  if (!opt.skill.type && found.type) opt.skill.type = found.type;
+  if (!opt.skillName) opt.skillName = found.name;
+  return opt;
+}
+function drawDivineOffer(player) {
+  const pool = divineSkillPool(player);
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return { player, options: pool.slice(0, 2), choice: null };
+}
+function grantDivineSkill(u, opt) {
+  if (!u || !opt || !opt.skill) return false;
+  const sk = JSON.parse(JSON.stringify(opt.skill));
+  if (!sk.type) sk.type = "passive";
+  u.divineSkill = sk;
+  u.divineUses = sk.uses == null ? Infinity : sk.uses;
+  u.divineFrom = {
+    heroId: opt.sourceHeroId,
+    name: opt.sourceHeroName || opt.sourceHeroId,
+    skillName: sk.name,
+    passive: sk.type === "passive",
+  };
+  hydrateDivineSkill(u);
+  return true;
+}
+
 /* 是否拥有某个来源的被动效果（支持窃取；被沉默时失效） */
 function hasPassiveEffect(u, heroId, passiveName) {
   if (!u || u.sword || isSilenced(u)) return false;
@@ -1101,9 +1207,10 @@ function hasPassiveEffect(u, heroId, passiveName) {
     return ps.some((p) => !passiveName || (p && p.name === passiveName)) ||
       (!passiveName ? known.length > 0 : known.indexOf(passiveName) >= 0);
   }
-  const cp = u.copiedSkill;
-  if (!cp || !isPassiveSkill(cp)) return false;
-  if (u.copiedFrom && u.copiedFrom.heroId === heroId && (!passiveName || cp.name === passiveName)) return true;
+  for (const [cp, from] of [[u.copiedSkill, u.copiedFrom], [u.divineSkill, u.divineFrom]]) {
+    if (!cp || !isPassiveSkill(cp)) continue;
+    if (from && from.heroId === heroId && (!passiveName || cp.name === passiveName)) return true;
+  }
   return false;
 }
 /* 龙魂闪避概率（1/2），可注入用于测试 */
@@ -1139,7 +1246,11 @@ function skillUsesLeft(u, idx) {
     return v == null ? 1 : v;
   }
   if (s.uses == null) return Infinity;
-  if (u && u.copiedSkill && idx === skills.length - 1) {
+  if (u && u.divineSkill && s === u.divineSkill) {
+    const v = u.divineUses != null ? u.divineUses : s.uses;
+    return v >= 9999 ? Infinity : v;
+  }
+  if (u && u.copiedSkill && s === u.copiedSkill) {
     return u.copiedUses != null ? u.copiedUses : s.uses;
   }
   if (skills.length === 1) return u.usesLeft;
@@ -1156,7 +1267,11 @@ function setSkillUsesLeft(u, idx, v) {
     else u.dragonHumanUses = v;
     return;
   }
-  if (u && u.copiedSkill && idx === skills.length - 1) {
+  if (sk0 && u && u.divineSkill && sk0 === u.divineSkill) {
+    u.divineUses = v;
+    return;
+  }
+  if (sk0 && u && u.copiedSkill && sk0 === u.copiedSkill) {
     u.copiedUses = v;
     return;
   }
@@ -1916,12 +2031,19 @@ function talismanTargetsFor(id, player) {
       const cell = reviveCellFor(g);
       if (cell && !res.some(([r, c]) => r === cell.r && c === cell.c)) res.push([cell.r, cell.c]);
     }
+  } else if (t.target === "divine") {
+    for (const u of unitsOf(player)) {
+      if (u.divineSkill) continue; // 不覆盖已经通过请神令获得的技能
+      const p = findPos(u);
+      if (p) res.push([p.r, p.c]);
+    }
   }
   return res;
 }
 /* 全能锦囊：普通锦囊列表与可用性判断（omni 自身永不出现在可选项中） */
 function ordinaryTalismans() {
-  return TALISMANS.filter((t) => t && t.id !== "omni" && t.effect !== "omni");
+  // 请神令需要两阶段选技能，不能作为全能锦囊的单阶段转化目标。
+  return TALISMANS.filter((t) => t && t.id !== "omni" && t.effect !== "omni" && t.effect !== "divine");
 }
 function talismanCanRefreshUnit(u) {
   if (!u || u.sword) return false;
@@ -1941,6 +2063,8 @@ function talismanAvailableFor(id, player) {
     if (!targets.length) return { ok: false, reason: "没有可复活的己方阵亡英雄（或原位置被占用）", targets };
   } else if (t.target === "allyAlive") {
     if (!unitsOf(player).some((u) => talismanCanRefreshUnit(u))) return { ok: false, reason: "没有可刷新技能次数的己方英雄", targets };
+  } else if (t.target === "divine") {
+    if (!targets.length) return { ok: false, reason: "没有可接受神技的己方英雄", targets };
   }
   return { ok: true, reason: "", targets };
 }
@@ -2339,6 +2463,8 @@ function init() {
   talismanUsed = { 1: false, 2: false };
   talismanMode = null;
   talismanTargets = [];
+  divineOffer = null;
+  divineOfferDismissed = false;
   talismanBuff = { assaultPlayer: 0, guardPlayer: 0 };
   extraMoves = 0;
   graveyard = [];
@@ -2453,6 +2579,9 @@ function handlePlacement(r, c) {
     copiedSkill: null,          // 窃神·窃取权柄：复制的技能对象
     copiedUses: 0,              // 复制技能独立次数
     copiedFrom: null,           // 复制来源 { uid, player, heroId, name, skillName }
+    divineSkill: null,          // 请神令：额外获得的技能
+    divineUses: 0,
+    divineFrom: null,           // 请神令来源 { heroId, name, skillName, passive }
   };
   initUnitUses(unit, def);
   board[r][c] = unit;
@@ -3150,6 +3279,7 @@ function reviveAllyFromGrave(rec, tr, tc, hp) {
         chaseStage: 0, chaseMark: 0, wxtStage: 0, stealth: null, ravenBuff: false, ravenDouble: false, ravenDoubleUsed: false,
         metalBuff: false, metalTide: 0, meditate: null, facing: rec.player === 1 ? [0, 1] : [0, -1], rbStage: 0, rbBlade: null,
         rbDir: null, crowForm: null, copiedSkill: null, copiedUses: 0, copiedFrom: null,
+        divineSkill: null, divineUses: 0, divineFrom: null,
         dragonForm: "human", dragonPending: false, dragonAwakened: false, dragonHumanUses: 1, dragonDragonUses: 1 };
   if (!revived.statuses) revived.statuses = {};
   revived.rbStage = 0; revived.rbBlade = null; revived.rbDir = null; revived.crowForm = null;
@@ -7917,6 +8047,26 @@ function startTalismanUse(id) {
     return;
   }
 
+  if (t.effect === "divine") {
+    if (divineOffer && divineOffer.player !== currentPlayer) {
+      addLog("另一名玩家的请神令尚未完成，请先完成选择。");
+      render();
+      return;
+    }
+    divineOfferDismissed = false;
+    if (gameMode === "online") { onlineForward({ type: "talisman", id: tid }); return; }
+    if (!divineOffer || divineOffer.player !== currentPlayer) divineOffer = drawDivineOffer(currentPlayer);
+    if (!divineOffer.options || !divineOffer.options.length) {
+      addLog("请神令：当前没有可抽取的未登场英雄技能。");
+      divineOffer = null;
+      render();
+      return;
+    }
+    addLog("📜 请神令：从尚未登场的英雄中抽取了 " + divineOffer.options.map((o) => "【" + o.skillName + "】").join(" / ") + "，请选择。");
+    openDivinePanel();
+    return;
+  }
+
   if (t.effect === "omni") {
     openOmniPanel();
     return;
@@ -7995,6 +8145,66 @@ function openOmniPanel() {
   });
 }
 
+function closeDivinePanel() {
+  const el = document.querySelector(".divine-overlay");
+  if (el) el.remove();
+}
+function openDivinePanel() {
+  closeDivinePanel();
+  const offer = divineOffer;
+  if (!offer || !Array.isArray(offer.options)) return;
+  offer.options.forEach(hydrateDivineOption);
+  const cards = offer.options.map((opt, i) => {
+    const sk = opt.skill || {};
+    const passive = sk.type === "passive";
+    const uses = passive ? "被动" : (sk.uses == null ? "∞" : sk.uses + " 次");
+    const icon = window.HeroVisuals ? window.HeroVisuals.skillIcon(sk.type) : "";
+    const sourcePortrait = window.HeroVisuals
+      ? window.HeroVisuals.portraitHTML(opt.sourceHeroId, "divine-source-portrait")
+      : '<b>' + (opt.sourceHeroIcon || "✦") + "</b>";
+    return '<button class="divine-card" data-idx="' + i + '">' +
+      '<span class="divine-card-source">' + sourcePortrait + "<em>" + (opt.sourceHeroName || opt.sourceHeroId || "") + "</em></span>" +
+      '<span class="divine-card-icon">' + icon + "</span>" +
+      '<span class="divine-card-main"><strong>【' + (opt.skillName || sk.name || "神技") + "】</strong>" +
+      '<small>' + (passive ? "被动" : (sk.free ? "主动 · 不耗步" : "主动 · 消耗行动")) + " · " + uses + "</small>" +
+      "<em>" + (sk.desc || "神技降临，效果按原技能规则结算。") + "</em></span></button>";
+  }).join("");
+  const ov = document.createElement("div");
+  ov.className = "divine-overlay";
+  ov.innerHTML = '<div class="divine-panel" role="dialog" aria-modal="true">' +
+    '<div class="divine-head"><div><b>请神令</b><span>从尚未登场的英雄技能中抽取</span></div>' +
+    '<button class="divine-cancel" type="button">取消</button></div>' +
+    '<div class="divine-sub">二选一，另一个神技会自动消散；随后选择一名己方存活英雄。</div>' +
+    '<div class="divine-list">' + (cards || '<div class="muted">当前没有可抽取的技能。</div>') + "</div></div>";
+  document.body.appendChild(ov);
+  ov.querySelector(".divine-cancel").addEventListener("click", () => { divineOfferDismissed = true; closeDivinePanel(); render(); });
+  ov.addEventListener("click", (ev) => { if (ev.target === ov) { divineOfferDismissed = true; closeDivinePanel(); render(); } });
+  ov.querySelectorAll(".divine-card").forEach((btn) => {
+    btn.addEventListener("click", () => selectDivineOption(parseInt(btn.getAttribute("data-idx"), 10)));
+  });
+}
+function selectDivineOption(idx) {
+  const offer = divineOffer;
+  if (!offer || !offer.options || !offer.options[idx]) return;
+  offer.choice = idx;
+  divineOfferDismissed = false;
+  closeDivinePanel();
+  talismanMode = "divine";
+  talismanTargets = talismanTargetsFor("divine", offer.player);
+  skillMode = false;
+  skillTargets = [];
+  moveTargets = [];
+  attackTargets = [];
+  addLog("📜 请神令：选择了【" + (offer.options[idx].skillName || offer.options[idx].skill.name) + "】，请选择一名己方存活英雄。");
+  render();
+}
+function syncDivineOfferPanel() {
+  if (phase !== "battle" || !divineOffer || divineOffer.choice != null || divineOfferDismissed) { closeDivinePanel(); return; }
+  if (gameMode === "online" && divineOffer.player !== mySide()) { closeDivinePanel(); return; }
+  if (gameMode === "ai" && divineOffer.player === aiPlayer) { closeDivinePanel(); return; }
+  if (document.querySelector(".divine-overlay")) return;
+  openDivinePanel();
+}
 function handleTalismanClick(r, c) {
   const tid = talismanMode;
   if (!tid) {
@@ -8006,6 +8216,16 @@ function handleTalismanClick(r, c) {
     addLog("该目标不合法，请重新选择。");
     render();
     return; // 保持选择状态，允许重新选择
+  }
+  if (tid === "divine") {
+    const choice = divineOffer ? divineOffer.choice : null;
+    if (choice == null) { addLog("请神令：请先选择一个神技。"); render(); return; }
+    if (gameMode === "online") {
+      onlineForward({ type: "talisman", id: "divine", choice, to: { r, c } });
+      return;
+    }
+    useTalismanEffect("divine", r, c, choice);
+    return;
   }
   if (tid === "omni") {
     const choice = omniPendingChoice;
@@ -8042,6 +8262,26 @@ function useTalismanEffect(id, tr, tc, choiceId) {
   const player = currentPlayer;
   let ok = true;
   switch (t.effect) {
+    case "divine": {
+      const offer = divineOffer;
+      const opt = offer && Array.isArray(offer.options) ? offer.options[choiceId] : null;
+      const u = tr != null ? board[tr][tc] : null;
+      if (!offer || !opt || !u || u.sword || u.player !== player || u.divineSkill) {
+        addLog("请神令：请选择一名尚未获得神技的己方存活英雄。");
+        ok = false;
+        break;
+      }
+      if (!grantDivineSkill(u, opt)) { ok = false; break; }
+      const sk = u.divineSkill;
+      addLog("📜 请神令：从 " + opt.sourceHeroName + " 抽取【" + opt.skillName + "】并赋予 " + label(u) +
+        "（" + (sk.type === "passive" ? "被动" : "独立次数 " + (u.divineUses === Infinity ? "∞" : u.divineUses)) + "）。");
+      if (window.BFX) {
+        try { window.BFX.cast({ type: "divineGrant", heroId: u.heroId, caster: { r: tr, c: tc }, skillType: sk.type }); } catch (e) { /* ignore */ }
+      }
+      if (window.SFX) window.SFX.play("buffUp", { hero: u.heroId });
+      divineOffer = null;
+      break;
+    }
     case "assault":
       talismanBuff.assaultPlayer = player;
       addLog("🔥 玩家" + player + " 使用【猛攻令】：本回合己方造成的伤害 +1（普攻 / 技能 / 剑圣）。");
@@ -8151,6 +8391,9 @@ function useTalismanEffect(id, tr, tc, choiceId) {
         copiedUses: rec.copiedUses != null ? rec.copiedUses : 0,
         copiedFrom: rec.copiedFrom ? JSON.parse(JSON.stringify(rec.copiedFrom)) : null,
         dragonForm: "human", dragonPending: false, dragonAwakened: false, dragonHumanUses: 1, dragonDragonUses: 1,
+        divineSkill: rec.divineSkill ? JSON.parse(JSON.stringify(rec.divineSkill)) : null,
+        divineUses: rec.divineUses != null ? rec.divineUses : 0,
+        divineFrom: rec.divineFrom ? JSON.parse(JSON.stringify(rec.divineFrom)) : null,
       };
       if (!revived.statuses) revived.statuses = {};
       // 鹰佐：阵亡时连招与雷刀已清空；复活后不恢复未完成连招
@@ -9122,6 +9365,13 @@ function render() {
           b.textContent = u.dragonPending ? "🐉" : u.dragonForm === "ice" ? "❄️" : u.dragonForm === "fire" ? "🔥" : "🐉";
           cell.appendChild(b);
         }
+        if (u.divineSkill) {
+          const b = document.createElement("span");
+          b.className = "divine-skill-glyph";
+          b.title = "请神令：" + (u.divineFrom ? u.divineFrom.name + "·" : "") + u.divineSkill.name;
+          b.innerHTML = window.HeroVisuals ? window.HeroVisuals.skillIcon(u.divineSkill.type) : "✦";
+          cell.appendChild(b);
+        }
       }
 
       // 目标高亮覆盖层（盖在单位之上，保证可见）
@@ -9181,6 +9431,7 @@ function render() {
   flushUnitFxQueue();
   document.body.classList.toggle("reduce-visuals", visualReduce());
   syncDragonChoiceModal();
+  syncDivineOfferPanel();
 }
 
 function updateRoster() {
@@ -9329,11 +9580,14 @@ function updateHeroCard() {
   const skillHtml = unitSkills(u).map((sk, i) => {
     const isP = isPassiveSkill(sk);
     const isCopied = u.copiedSkill && sk === u.copiedSkill;
+    const isDivine = u.divineSkill && sk === u.divineSkill;
     const sl = skillUsesLeft(u, i);
     const onceUsed = sk.oncePerTurn && skillUsedThisTurn(u, i);
     const cd = isP ? "被动" : (onceUsed ? "本回合已用" : (sl === Infinity ? "∞" : (sl > 0 ? "剩 " + sl : "已用尽")));
     const meta = (isCopied && u.copiedFrom
       ? "窃取来源：" + u.copiedFrom.name + " · 独立次数 · "
+      : "") + (isDivine && u.divineFrom
+      ? "请神来源：" + u.divineFrom.name + " · 独立次数 · "
       : "") + (isP
       ? "被动（常驻）"
       : ((sk.perTurn || sk.oncePerTurn)
@@ -9382,6 +9636,9 @@ function updateHeroCard() {
   if (isDragonknight(u)) {
     chips.push('<span class="chip">🐉 ' + (u.dragonPending ? "龙魂待选择" : u.dragonForm === "ice" ? "冰龙形态" : u.dragonForm === "fire" ? "火龙形态" : "人形态") + '</span>');
     if (isDragonForm(u)) chips.push('<span class="chip">龙形态普攻：正前方直线 2 格</span>');
+  }
+  if (u.divineSkill) {
+    chips.push('<span class="chip divine-skill">📜 请神：' + (u.divineFrom ? u.divineFrom.name + "·" : "") + u.divineSkill.name + (u.divineSkill.type === "passive" ? "（被动）" : "（剩 " + (u.divineUses === Infinity ? "∞" : u.divineUses) + "）") + '</span>');
   }
   if (u.heroId === "mage" && u.elementsUsed && u.elementsUsed.length) chips.push('<span class="chip">五元已用：' + u.elementsUsed.map((k) => ELEMENTS[k] ? ELEMENTS[k].name : k).join(" / ") + '</span>');
   if (u.heroId === "hillking") {
@@ -9463,9 +9720,11 @@ function updateSkillBar() {
     const b = document.createElement("button");
     b.className = "skill-btn";
     const isCopied = u.copiedSkill && s === u.copiedSkill;
-    let label = "【" + s.name + "】" + (isCopied ? "·窃取" : "");
+    const isDivine = u.divineSkill && s === u.divineSkill;
+    let label = "【" + s.name + "】" + (isCopied ? "·窃取" : "") + (isDivine ? "·请神" : "");
     let disabled = false;
     if (isCopied) b.title = "复制自 " + ((u.copiedFrom && u.copiedFrom.name) || "敌方") + "；使用次数独立计算";
+    if (isDivine) b.title = "请神令来自 " + ((u.divineFrom && u.divineFrom.name) || "未登场英雄") + "；使用次数独立计算";
     if (isDragonknight(u) && s.type === "passive") {
       disabled = true;
       label = "被动：龙魂觉醒 · " + (u.dragonPending ? "等待选择冰/火" : isDragonForm(u) ? (u.dragonForm === "ice" ? "冰龙" : "火龙") : "未觉醒");
@@ -9724,8 +9983,8 @@ function updateTalismanUI() {
   const id = talisman[cardSide];
   const t = id ? getTalismanById(id) : null;
   const isAI = gameMode === "ai" && currentPlayer === aiPlayer;
-  const CAT = { assault: "atk", revive: "life", march: "march", refresh: "arcane", guard: "guard", heal: "life", omni: "omni" };
-  const CAT_NAME = { atk: "攻击强化", life: "生命", march: "额外回合", arcane: "技能", guard: "防御", omni: "万能转化" };
+  const CAT = { assault: "atk", revive: "life", march: "march", refresh: "arcane", guard: "guard", heal: "life", divine: "divine", omni: "omni" };
+  const CAT_NAME = { atk: "攻击强化", life: "生命", march: "额外回合", arcane: "技能", guard: "防御", divine: "请神", omni: "万能转化" };
   const used = talismanUsed[cardSide];
   const cat = t ? (CAT[t.effect] || "atk") : "";
   // 卡面分类（颜色 + 图案 + 已使用印章）；整串重设，避免残留旧分类
@@ -10563,11 +10822,47 @@ function aiUseOmniTalisman() {
   return true;
 }
 
+function aiUseDivineTalisman() {
+  const offer = drawDivineOffer(aiPlayer);
+  if (!offer.options.length) return false;
+  divineOffer = offer;
+  divineOfferDismissed = false;
+  let best = null;
+  offer.options.forEach((opt, i) => {
+    const sk = opt.skill || {};
+    const sc = aiCopiedSkillValue(sk) + (sk.type === "passive" ? 4 : 0);
+    if (!best || sc > best.sc) best = { i, sc, opt };
+  });
+  if (!best) { divineOffer = null; return false; }
+  const targets = talismanTargetsFor("divine", aiPlayer);
+  if (!targets.length) { divineOffer = null; return false; }
+  const defensive = /heal|shield|holyguard|guardianmark|destinybond|meditate|stealth/.test(best.opt.skill.type || "") || best.opt.passive;
+  let pick = targets[0];
+  if (defensive) {
+    let low = null;
+    for (const [r, c] of targets) {
+      const u = board[r][c];
+      if (!u) continue;
+      if (!low || u.hp < low.hp) low = { u, r, c, hp: u.hp };
+    }
+    if (low) pick = [low.r, low.c];
+  } else {
+    let high = null;
+    for (const [r, c] of targets) {
+      const u = board[r][c];
+      if (!u) continue;
+      if (!high || u.hp > high.hp) high = { u, r, c, hp: u.hp };
+    }
+    if (high) pick = [high.r, high.c];
+  }
+  return useTalismanEffect("divine", pick[0], pick[1], best.i);
+}
 function aiUseTalisman() {
   if (talismanUsed[aiPlayer] || !talisman[aiPlayer]) return false;
   const id = talisman[aiPlayer];
   const t = getTalismanById(id);
   if (!t) return false;
+  if (t.effect === "divine") return aiUseDivineTalisman();
   if (t.effect === "omni") return aiUseOmniTalisman();
   if (t.effect === "revive") {
     const targets = talismanTargetsFor(id, aiPlayer);
@@ -11716,7 +12011,7 @@ function applyRemoteState(state) {
   const prevMeteors = meteors.slice();
   const prevCrosses = crosses.slice();
   board = state.board.map((row) => row.map((cell) => (cell ? Object.assign({}, cell) : null)));
-  for (const row of board) for (const cell of row) if (isUnit(cell)) hydrateCopiedSkill(cell);
+  for (const row of board) for (const cell of row) if (isUnit(cell)) { hydrateCopiedSkill(cell); hydrateDivineSkill(cell); }
   mists = state.mists ? JSON.parse(JSON.stringify(state.mists)) : {};
   blackFlames = state.blackFlames ? JSON.parse(JSON.stringify(state.blackFlames)) : {};
   elementFields = Array.isArray(state.elementFields) ? JSON.parse(JSON.stringify(state.elementFields)) : [];
@@ -11761,6 +12056,7 @@ function applyRemoteState(state) {
   if (state.talismanUsed) talismanUsed = { 1: !!state.talismanUsed[1], 2: !!state.talismanUsed[2] };
   onlineTalismanChoice = state.talismanChoice ? JSON.parse(JSON.stringify(state.talismanChoice)) : null;
   onlineTalismanChoicePending = !!state.talismanChoicePending;
+  divineOffer = state.divineOffer ? JSON.parse(JSON.stringify(state.divineOffer)) : null;
   if (state.graveyard) graveyard = state.graveyard.slice();
   if (state.assaultPlayer != null || state.guardPlayer != null) {
     talismanBuff = { assaultPlayer: state.assaultPlayer || 0, guardPlayer: state.guardPlayer || 0 };
@@ -12414,6 +12710,8 @@ window.GameAPI = {
     turnActionUsed = false;
     talismanMode = null;
     talismanTargets = [];
+    divineOffer = null;
+    divineOfferDismissed = false;
     talismanBuff = { assaultPlayer: 0, guardPlayer: 0 };
     extraMoves = 0;
     graveyard = [];
@@ -12508,6 +12806,9 @@ window.GameAPI = {
         copiedSkill: spec.copiedSkill ? JSON.parse(JSON.stringify(spec.copiedSkill)) : null,
         copiedUses: spec.copiedUses != null ? spec.copiedUses : (spec.copiedSkill && spec.copiedSkill.uses != null ? spec.copiedSkill.uses : 0),
         copiedFrom: spec.copiedFrom ? JSON.parse(JSON.stringify(spec.copiedFrom)) : null,
+        divineSkill: spec.divineSkill ? JSON.parse(JSON.stringify(spec.divineSkill)) : null,
+        divineUses: spec.divineUses != null ? spec.divineUses : 0,
+        divineFrom: spec.divineFrom ? JSON.parse(JSON.stringify(spec.divineFrom)) : null,
       };
       initUnitUses(unit, def);
       hydrateCopiedSkill(unit);

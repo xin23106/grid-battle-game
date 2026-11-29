@@ -66,6 +66,14 @@ const TALISMANS = [
     heal: 2,         // 可配置：恢复量
   },
   {
+    id: "divine",
+    name: "请神令",
+    icon: "📜",
+    target: "divine",
+    desc: "从当前对局尚未登场的英雄技能中随机抽取两个，展示后选择一个，赋予一名己方存活英雄；不覆盖原有技能，使用次数按原技能初始次数独立计算。",
+    effect: "divine",
+  },
+  {
     id: "omni",
     name: "全能锦囊",
     icon: "🌈",

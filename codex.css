@@ -840,3 +840,4 @@ body.codex-open { overflow: hidden; }
   .cx-talisman-emblem { grid-row: auto; height: 190px; }
   .cx-talisman-facts { grid-template-columns: 1fr 1fr; }
 }
+.cx-talisman-card.cx-tz-divine { --tzc1: #fde68a; --tzc2: #78350f; }

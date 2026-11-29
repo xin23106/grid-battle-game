@@ -5,7 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node test_wolfking.js && node test_dragonknight.js"
+    "test": "node test_wolfking.js && node test_dragonknight.js && node test_divine.js"
   },
   "dependencies": {
     "ws": "^8.18.0"

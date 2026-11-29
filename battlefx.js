@@ -1427,6 +1427,14 @@
           spawn(tx, ty, 26, { color: "#fde68a", speed: 2.6, life: 520, size: 3 });
         }
         break;
+      case "divineGrant": {
+        push({ kind: "ring", x, y, r0: geo.cell * 0.12, r1: geo.cell * 1.35, color: "#fde68a", width: 4, dur: 680 });
+        push({ kind: "ring", x, y, r0: geo.cell * 1.1, r1: geo.cell * 0.16, color: "#fef3c7", width: 2.5, dur: 620, delay: 90 });
+        push({ kind: "rune", x, y, r: geo.cell * 0.48, color: "#fbbf24", sides: 8, dur: 760 });
+        for (let i = 0; i < 3; i++) push({ kind: "text", x: x + (i - 1) * geo.cell * 0.28, y: y - geo.cell * 0.55 - i * 8, text: "✦", color: "#fde68a", size: 15 + i * 2, dur: 720, rise: 20 });
+        spawn(x, y, 30, { color: "#fde68a", speed: 2.3, life: 720, size: 2.4 });
+        break;
+      }
       case "dragonAwaken": {
         const col2 = m.form === "ice" ? "#7dd3fc" : "#fb7185";
         push({ kind: "ring", x, y, r0: geo.cell * 0.12, r1: geo.cell * 1.55, color: col2, width: 5, dur: 760 });

@@ -72,6 +72,7 @@ function publicStateFor(state, player) {
     s.talismanChoice = null;
     s.talismanChoicePending = false;
     s.talisman = { 1: null, 2: null };
+    s.divineOffer = null;
     s.talismanUsed = { 1: false, 2: false };
     return s;
   }
@@ -86,6 +87,10 @@ function publicStateFor(state, player) {
   // 2) 锦囊：只下发本人的（对手的既不知道名称也不知道是否已用）
   s.talisman = { 1: null, 2: null };
   s.talisman[me] = state.talisman ? state.talisman[me] : null;
+  s.divineOffer = null;
+  if (state.divineOffer && state.divineOffer.player === me) {
+    s.divineOffer = JSON.parse(JSON.stringify(state.divineOffer));
+  }
   s.talismanUsed = { 1: false, 2: false };
   s.talismanUsed[me] = !!(state.talismanUsed && state.talismanUsed[me]);
   // 选将卡：只下发本人的剩余数量
