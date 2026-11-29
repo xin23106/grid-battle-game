@@ -5544,11 +5544,6 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
         render();
         return;
       }
-      if (isWaterGuarded(target)) {
-        addLog("💧 水之庇护：目标处于无敌状态，无法清算。");
-        render();
-        return;
-      }
       const debt = Math.min(3, target.soulDebt || 0);
       const actual = Math.min(debt, Math.max(0, target.hp));
       target.soulDebt = 0;

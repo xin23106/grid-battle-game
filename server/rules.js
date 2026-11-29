@@ -2939,7 +2939,6 @@ function applyAction(state, player, action) {
       slog(s, "🔗 " + uname(s, u) + " 对 " + uname(s, t) + " 施加【灵魂烙印】（2 回合，攻击 -0.5）");
     } else if (sk.type === "soulclear") {
       if (!isUnit(t) || t.player === player || isMirrorS(t) || !(t.soulDebt > 0)) return err("灵魂清算：目标没有灵魂债务");
-      if (isWaterGuardedS(t)) return err("水之庇护：目标处于无敌状态，无法清算");
       const debt = Math.min(3, t.soulDebt || 0);
       const actual = Math.min(debt, Math.max(0, t.hp));
       t.soulDebt = 0;
