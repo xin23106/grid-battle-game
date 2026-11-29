@@ -603,11 +603,6 @@ const isUnit = (cell) => !!cell && !cell.sword && !cell.pillar && !cell.hammer &
 const isTitanS = (u) => !!(u && !u.sword && u.size === 2);
 const isWolfkingS = (u) => !!(u && u.heroId === "wolfking");
 const isWolfHumanS = (u) => isWolfkingS(u) && u.wolfForm !== "wolf";
-function wolfChainBlockedForS(s, u) {
-  if (!s || !s.turnActorUid || !u) return false;
-  const actor = findUnitByUidS(s, s.turnActorUid);
-  return !!(actor && isWolfkingS(actor) && actor.wolfAttackChain && actor.uid !== u.uid);
-}
 function findUnitByUidS(s, uid) {
   if (uid == null) return null;
   for (let r = 0; r < SIZE; r++) for (let c = 0; c < SIZE; c++) {
@@ -2589,7 +2584,8 @@ function finish(s, u, isFree, keepOpen) {
     }
   }
   if (wolfHumanChain) {
-    s.turnActionUsed = false;
+    // 刷新的是“普攻机会”，不是完整行动：不耗步技能仍可用，普通技能与移动仍不可用。
+    s.turnActionUsed = true;
     s.turnActionsLeft = 0;
     s.turnActorUid = u.uid;
   }
@@ -2966,7 +2962,6 @@ function applyAction(state, player, action) {
   }
 
   if (act === "move") {
-    if (wolfChainBlockedForS(s, u)) return err("猎人心流：本回合只能由满月狼王继续普通攻击或转换形态");
     if (isWolfkingS(u) && u.wolfAttackChain) return err("猎人心流：本回合只能继续普通攻击或转换形态");
     if (isGrabbed(u)) return err("该英雄处于【抓取】状态，无法行动");
     if (isRooted(u)) return err("该英雄处于【定身】状态，无法移动");
@@ -3020,7 +3015,6 @@ function applyAction(state, player, action) {
   }
 
   if (act === "attack") {
-    if (wolfChainBlockedForS(s, u)) return err("猎人心流：本回合只能由满月狼王继续普通攻击或转换形态");
     if (isGrabbed(u)) return err("该英雄处于【抓取】状态，无法行动");
     const wolfHumanChain = isWolfHumanS(u) && u.wolfAttackChain;
     if (!canActNow(s, u) && !wolfHumanChain) return err("本回合已经行动过了");
@@ -3035,7 +3029,6 @@ function applyAction(state, player, action) {
       u.wolfHumanTargets = u.wolfHumanTargets || [];
       if (!u.wolfHumanTargets.includes(t.uid)) u.wolfHumanTargets.push(t.uid);
       u.wolfAttackChain = true;
-      s.undoLocked = true; // 穿越普攻的目标记录不能通过悔棋清除
     }
     if (isTitanS(u)) {
       const pair = titanPairForS(s, u, r, c);
@@ -3124,15 +3117,11 @@ function applyAction(state, player, action) {
   }
 
   if (act === "skill") {
-    if (wolfChainBlockedForS(s, u)) return err("猎人心流：本回合只能由满月狼王继续普通攻击或转换形态");
     if (isGrabbed(u)) return err("该英雄处于【抓取】状态，无法行动");
     if (isSilenced(u)) return err("该英雄处于【沉默】状态，无法使用技能");
     const idx = action.idx || 0;
     const sk = unitSkills(u)[idx] || heroDef(u.heroId).skill;
     if (!sk) return err("未知技能");
-    if (isWolfkingS(u) && u.wolfAttackChain && sk.type !== "wolfshift") {
-      return err("猎人心流：本回合只能继续普通攻击或转换形态");
-    }
     if (isWolfkingS(u) && (u.wolfDashStage || 0) === 1 && sk.type !== "wolfhunter" && sk.type !== "wolfshift") {
       return err("请先完成猎人心流第二段冲刺，或转换形态结束本次冲刺");
     }

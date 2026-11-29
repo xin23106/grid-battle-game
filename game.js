@@ -790,12 +790,6 @@ function checkDragonAwakening(u) {
   return true;
 }
 
-function wolfChainBlockedFor(u) {
-  if (!turnActorUid || !u) return false;
-  const actor = findUnitByUid(turnActorUid);
-  return !!(actor && isWolfking(actor) && actor.wolfAttackChain && actor.uid !== u.uid);
-}
-
 /* ---------------- 满月狼王·双形态 / 穿越普攻 / 两段冲刺 ---------------- */
 function isWolfking(u) {
   return !!(u && u.heroId === "wolfking");
@@ -2757,7 +2751,8 @@ function afterAction(actor, isFree, keepOpen) {
       }
     }
     if (wolfHumanChain) {
-      turnActionUsed = false;
+      // 刷新的是“普攻机会”，不是完整行动：不耗步技能仍可用，普通技能与移动仍不可用。
+      turnActionUsed = true;
       turnActionsLeft = 0;
       turnActorUid = actor.uid;
     }
@@ -3943,12 +3938,6 @@ function moveHero(r, c) {
   }
   const { r: fr, c: fc } = selected;
   const u = board[fr][fc];
-  if (u && wolfChainBlockedFor(u)) {
-    addLog("猎人心流：本回合只能由满月狼王继续普通攻击或转换形态。");
-    clearSelection();
-    render();
-    return;
-  }
   if (u && dragonPendingFor(u.player)) {
     addLog("请先选择龙魂觉醒形态（冰龙 / 火龙）。");
     clearSelection();
@@ -4516,11 +4505,6 @@ function titanNormalAttack(attacker, target) {
 }
 
 function normalAttack(attacker, target) {
-  if (attacker && wolfChainBlockedFor(attacker)) {
-    addLog("猎人心流：本回合只能由满月狼王继续普通攻击或转换形态。");
-    render();
-    return;
-  }
   if (attacker && dragonPendingFor(attacker.player)) {
     addLog("请先选择龙魂觉醒形态（冰龙 / 火龙）。");
     render();
@@ -4537,7 +4521,7 @@ function normalAttack(attacker, target) {
     render();
     return;
   }
-  if (!canActNow(attacker)) {
+  if (!canActNow(attacker) && !(isWolfHuman(attacker) && attacker.wolfAttackChain)) {
     addLog("本回合已经行动过了（不耗步技能除外）。");
     clearSelection();
     render();
@@ -4587,20 +4571,20 @@ function normalAttack(attacker, target) {
   }
   let wolfLanding = null;
   const wolfCross = isWolfHuman(attacker);
+  if (wolfCross && !wolfHumanCanAttack(attacker, target)) {
+    addLog("猎人心流：目标本回合已攻击过，或敌人另一侧没有合法落点。");
+    clearSelection();
+    render();
+    return;
+  }
+  if (wolfCross) wolfLanding = wolfHumanLanding(attacker, target);
+  // 先记录悔棋快照，再写入本回合普攻目标；这样悔棋后可重新攻击同一目标。
+  pushHistory();
   if (wolfCross) {
-    if (!wolfHumanCanAttack(attacker, target)) {
-      addLog("猎人心流：目标本回合已攻击过，或敌人另一侧没有合法落点。");
-      clearSelection();
-      render();
-      return;
-    }
-    wolfLanding = wolfHumanLanding(attacker, target);
     attacker.wolfHumanTargets = attacker.wolfHumanTargets || [];
     if (!attacker.wolfHumanTargets.includes(target.uid)) attacker.wolfHumanTargets.push(target.uid);
     attacker.wolfAttackChain = true;
-    undoLocked = true; // 穿越普攻的目标记录不能通过悔棋清除
   }
-  pushHistory();
   queueUnitFx(attacker.uid, "attack", 0, window.HeroVisuals ? window.HeroVisuals.attackPose(attacker.heroId) : "slash");
   // 记录攻击前的位置：普通攻击若最终击杀目标，攻击者需占据目标原先所在的格子
   const atkBefore = findPos(attacker);
@@ -5495,11 +5479,6 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
   const { r, c } = selected;
   const a = board[r][c];
   if (!a) { clearSelection(); render(); return; }
-  if (wolfChainBlockedFor(a)) {
-    addLog("猎人心流：本回合只能由满月狼王继续普通攻击或转换形态。");
-    render();
-    return;
-  }
   if (dragonPendingFor(a.player)) {
     addLog("请先选择龙魂觉醒形态（冰龙 / 火龙）。");
     render();
@@ -5507,11 +5486,6 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
   }
   const s = activeSkillOf(a);
   if (!s) { clearSelection(); render(); return; }
-  if (isWolfking(a) && a.wolfAttackChain && s.type !== "wolfshift") {
-    addLog("猎人心流：本回合只能继续普通攻击或转换形态。");
-    render();
-    return;
-  }
   if (s.type === "wolfshift") { activateSkill(activeSkillIdx); return; }
   if (elementCast) {
     if (elementCast.actorUid !== a.uid) { elementCast = null; clearSelection(); render(); return; }
@@ -7806,11 +7780,6 @@ function activateSkill(idx) {
   if (phase !== "battle" || !selected) return;
   const u = board[selected.r][selected.c];
   if (!u || u.player !== currentPlayer) return;
-  if (wolfChainBlockedFor(u)) {
-    addLog("猎人心流：本回合只能由满月狼王继续普通攻击或转换形态。");
-    render();
-    return;
-  }
   if (dragonPendingFor(u.player)) {
     addLog("请先选择龙魂觉醒形态（冰龙 / 火龙）。");
     render();
@@ -7836,11 +7805,6 @@ function activateSkill(idx) {
   }
 
   activeSkillIdx = idx;
-  if (isWolfking(u) && u.wolfAttackChain && s.type !== "wolfshift") {
-    addLog("猎人心流：本回合只能继续普通攻击或转换形态。");
-    render();
-    return;
-  }
   if (isWolfking(u) && (u.wolfDashStage || 0) === 1 && s.type !== "wolfhunter" && s.type !== "wolfshift") {
     addLog("请先完成猎人心流第二段冲刺，或转换形态结束本次冲刺。");
     render();
