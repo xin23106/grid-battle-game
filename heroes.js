@@ -723,7 +723,7 @@ const HEROES = [
     id: "eagle",
     name: "鹰佐",
     icon: "🦅",
-    hp: 5,
+    hp: 6,
     tag: "雷火·三连",
     sfx: "thunder",
     desc: "驾驭雷火的高机动忍者：雷劈贯穿正前方，雷鸣刀三段连招撕裂战场。",
