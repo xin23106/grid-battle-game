@@ -187,7 +187,7 @@ assert.strictEqual(DEFS.wolfking.hp, 5);
   s = action(s, 1, { type: "skill", from: { r: 4, c: 2 }, idx: 1, to: { r: 4, c: 4 }, wolfStage: 1 });
   const w = at(s, "wolfking", 1);
   assert.deepStrictEqual(R.findPos(s, w), { r: 4, c: 4 }, "第二段应能跳到敌人身后");
-  assert.strictEqual(s.board[4][3].hp, 4, "第二段路径再次命中第一段敌人");
+  assert.strictEqual(s.board[4][3].hp, 5, "第二段不能伤害作为踏板的敌人");
 }
 
 /* 6b. 第一段没撞到敌人：只移动到终点，不触发第二段 */
@@ -201,6 +201,25 @@ assert.strictEqual(DEFS.wolfking.hp, 5);
   assert.deepStrictEqual(R.findPos(s, w), { r: 4, c: 0 });
   assert.strictEqual(w.wolfDashStage, 0);
   assert.strictEqual(w.usesArr[1], 0);
+}
+
+/* 6d. 猎人心流使用后悔棋，整套技能次数恢复 */
+{
+  let s = state();
+  const w = put(s, "wolfking", 1, 4, 2);
+  put(s, "berserker", 2, 4, 3);
+  put(s, "mage", 2, 0, 0);
+  s = action(s, 1, { type: "skill", from: { r: 4, c: 2 }, idx: 0 }); // 转换
+  s = action(s, 1, { type: "skill", from: { r: 4, c: 2 }, idx: 1, to: { r: 4, c: 3 }, wolfStage: 0 });
+  assert.strictEqual(s.board[4][2].usesArr[1], 0);
+  s = action(s, 1, { type: "skill", from: { r: 4, c: 2 }, idx: 1, to: { r: 4, c: 4 }, wolfStage: 1 });
+  assert.strictEqual(s.board[4][4].usesArr[1], 0);
+  const undone = R.applyAction(s, 1, { type: "undo" });
+  assert.strictEqual(undone.ok, true, "猎人心流使用后应能悔棋");
+  const w2 = at(undone.state, "wolfking", 1);
+  assert.strictEqual(w2.usesArr[1], 1, "悔棋后猎人心流次数应恢复");
+  assert.strictEqual(w2.wolfDashStage, 0);
+  assert.deepStrictEqual(R.findPos(undone.state, w2), { r: 4, c: 2 });
 }
 
 /* 7. 狼形态走走：两次行动后结束；队友不能使用满月狼王的额外行动 */

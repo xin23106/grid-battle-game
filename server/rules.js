@@ -2932,7 +2932,10 @@ function applyAction(state, player, action) {
   if (isDisabled(u)) return err("该英雄处于【" + actionBlockReason(u) + "】状态，无法行动");
   if (isMeditatingS(u)) return err("该英雄正在禅坐，无法行动");
   if (isCrowFormS(u)) return err("该英雄处于鸦天狗形态，无法行动");
-  pushUndo();
+  const pushSkill = action.type === "skill" && isWolfkingS(u) ? unitSkills(u)[action.idx || 0] : null;
+  const skipWolfSecondUndo = !!(pushSkill && pushSkill.type === "wolfhunter" && (u.wolfDashStage || 0) === 1);
+  // 第二段沿用第一段之前的快照：悔棋后整套技能次数一并恢复。
+  if (!skipWolfSecondUndo) pushUndo();
 
   if (act === "inheritedElement") {
     if (!u.inheritedElement || u.inheritedElementUsed) return err("该归一元素已经使用或不存在");
@@ -3214,15 +3217,17 @@ function applyAction(state, player, action) {
       consumedHere = true;
       if (stage === 1) {
         const seen = new Set();
+        const anchorUid = u.wolfDashAnchor ? u.wolfDashAnchor.uid : null;
         let hitCount = 0;
         for (const [rr, cc] of plan.path) {
           const v = unitAtS(s, rr, cc);
           if (!v || v === u || v.player === player || seen.has(v.uid)) continue;
+          if (anchorUid != null && v.uid === anchorUid) continue; // 当踏板的敌人不受第二段伤害
           seen.add(v.uid);
           applyDamage(s, v, 1, u);
           hitCount++;
         }
-        slog(s, "🐺 猎人心流第二段沿敌人十字架冲刺，命中 " + hitCount + " 名敌人，各造成 1 点伤害");
+        slog(s, "🐺 猎人心流第二段沿敌人十字架冲刺，命中 " + hitCount + " 名敌人，各造成 1 点伤害；作为踏板的敌人不受伤害");
       } else if (plan.hit) {
         applyDamage(s, plan.hit.unit, 1, u);
         slog(s, "🐺 猎人心流第一段命中 " + uname(s, plan.hit.unit) + "，造成 1 点伤害");

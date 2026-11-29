@@ -5723,7 +5723,8 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
     window.BFX.banner(heroDef(a.heroId).name, s.name, skillStageLabel(a, s));
   }
 
-  pushHistory();
+  // 猎人心流第二段沿用第一段之前的悔棋快照：悔棋后整套技能次数一并恢复。
+  if (!(s.type === "wolfhunter" && (a.wolfDashStage || 0) === 1)) pushHistory();
   queueUnitFx(a.uid, "cast", 0, window.HeroVisuals ? window.HeroVisuals.poseFor(a.heroId, s, a.rbStage || a.sdStage || a.wxtStage || a.chaseStage || 0) : "channel");
   switch (s.type) {
     case "damage_single": {
@@ -5983,15 +5984,17 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
       consumedHere = true;
       if (stage === 1) {
         const seen = new Set();
+        const anchorUid = a.wolfDashAnchor ? a.wolfDashAnchor.uid : null;
         let hitCount = 0;
         for (const [rr, cc] of plan.path) {
           const v = unitAt(rr, cc);
           if (!v || v === a || v.player === a.player || seen.has(v.uid)) continue;
+          if (anchorUid != null && v.uid === anchorUid) continue; // 当踏板的敌人不受第二段伤害
           seen.add(v.uid);
           applyDamage(v, 1, "skill", a);
           hitCount++;
         }
-        addLog("🐺 猎人心流第二段沿敌人十字架冲刺，命中 " + hitCount + " 名敌人，各造成 1 点伤害。");
+        addLog("🐺 猎人心流第二段沿敌人十字架冲刺，命中 " + hitCount + " 名敌人，各造成 1 点伤害；作为踏板的敌人不受伤害。");
       } else if (plan.hit) {
         applyDamage(plan.hit.unit, 1, "skill", a);
         addLog("🐺 猎人心流第一段命中 " + label(plan.hit.unit) + "，造成 1 点伤害。");
