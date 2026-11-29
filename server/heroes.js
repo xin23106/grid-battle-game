@@ -25,6 +25,12 @@ module.exports = [
     extraSkills: [
       { name: "灵魂清算", type: "soulclear", uses: 1, free: false },
     ] },
+  { id: "wolfking", name: "满月狼王", hp: 5, sfx: "fast",
+    skill: { name: "转换", type: "wolfshift", uses: null, free: true },
+    extraSkills: [
+      { name: "猎人心流", type: "wolfhunter", uses: 1, free: true },
+      { name: "满月", type: "wolffullmoon", uses: 1, free: true },
+    ] },
   { id: "cleric", name: "牧师", hp: 5, sfx: "holy",
     skill: { name: "圣光", type: "heal", range: "thunder", heal: 2, uses: 2, free: true, oncePerTurn: true },
     extraSkills: [

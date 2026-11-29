@@ -589,6 +589,8 @@ const isHammer = (cell) => !!cell && cell.hammer === true;
 const isTitanPart = (cell) => !!cell && cell.titanPart === true;
 const isUnit = (cell) => !!cell && !cell.sword && !cell.pillar && !cell.hammer && !cell.titanPart;
 const isTitanS = (u) => !!(u && !u.sword && u.size === 2);
+const isWolfkingS = (u) => !!(u && u.heroId === "wolfking");
+const isWolfHumanS = (u) => isWolfkingS(u) && u.wolfForm !== "wolf";
 function findUnitByUidS(s, uid) {
   if (uid == null) return null;
   for (let r = 0; r < SIZE; r++) for (let c = 0; c < SIZE; c++) {
@@ -1694,6 +1696,55 @@ function tickShieldLayersS(s, player) {
   }
 }
 
+/* ---------------- 满月狼王·双形态 / 穿越普攻 / 两段冲刺 ---------------- */
+function wolfHumanLandingS(s, u, target) {
+  const p = findPos(s, u), t = target ? findPos(s, target) : null;
+  if (!p || !t) return null;
+  if (Math.abs(t.r - p.r) + Math.abs(t.c - p.c) !== 1) return null;
+  const dr = t.r - p.r, dc = t.c - p.c;
+  const lr = t.r + dr, lc = t.c + dc;
+  if (!inB(lr, lc) || s.board[lr][lc]) return null;
+  return { r: lr, c: lc };
+}
+function wolfHumanCanAttackS(s, u, target) {
+  if (!isWolfHumanS(u) || !target || target.player === u.player) return false;
+  if (Array.isArray(u.wolfHumanTargets) && u.wolfHumanTargets.includes(target.uid)) return false;
+  return !!wolfHumanLandingS(s, u, target);
+}
+function wolfDashPlansS(s, u) {
+  const p = findPos(s, u);
+  if (!p) return [];
+  const out = [];
+  for (const [dr, dc] of DIRS) {
+    let dest = { r: p.r, c: p.c };
+    let hit = null;
+    const path = [];
+    for (let k = 1; k <= 2; k++) {
+      const nr = p.r + dr * k, nc = p.c + dc * k;
+      if (!inB(nr, nc)) break;
+      const cell = s.board[nr][nc];
+      const target = unitAtS(s, nr, nc);
+      if (target && target !== u) {
+        if (target.player === u.player) break;
+        hit = { unit: target, r: nr, c: nc };
+        break;
+      }
+      if (cell) break;
+      dest = { r: nr, c: nc };
+      path.push([nr, nc]);
+    }
+    if (hit || dest.r !== p.r || dest.c !== p.c) {
+      out.push({ dir: [dr, dc], path, dest, hit, target: hit ? { r: hit.r, c: hit.c } : { r: dest.r, c: dest.c } });
+    }
+  }
+  return out;
+}
+function wolfDashPlanForTargetS(s, u, tr, tc) {
+  const plans = wolfDashPlansS(s, u);
+  return plans.find((p) => p.target.r === tr && p.target.c === tc) ||
+    plans.find((p) => (p.hit && p.hit.r === tr && p.hit.c === tc) || (p.dest.r === tr && p.dest.c === tc)) || null;
+}
+
 /* ---------------- 护卫·舍身守护 / 命运羁绊 ---------------- */
 function bondGuardianForS(s, target) {
   return target && target.bondGuardianUid != null ? findUnitByUidS(s, target.bondGuardianUid) : null;
@@ -1906,6 +1957,15 @@ function handleUnitDeathS(s, target, source, pos) {
   spawnSword(s, pos.r, pos.c);
   if (source && !source.sword && source.player !== target.player && findPos(s, source)) {
     refreshSkillOnKill(s, source);
+  }
+  if (source && isWolfkingS(source) && source.wolfForm === "wolf" && source.player !== target.player) {
+    source.wolfActionsLeft = 2;
+    source.wolfKillRefresh = true;
+    // 击杀刷新只锁定给满月狼王本人：队友不能使用这次刷新出来的行动。
+    s.turnActionsLeft = 0;
+    s.turnActorUid = source.uid;
+    s.turnActionUsed = false;
+    slog(s, "🌕 满月：击杀刷新 " + uname(s, source) + " 自己的步数");
   }
   if (source && !source.sword && source.player !== target.player) {
     if (s.stats) {
@@ -2243,6 +2303,15 @@ function beginTurn(s) {
   if (!isExtraTurn) tickShieldLayersS(s, s.currentPlayer);
   for (const u of unitsOf(s, s.currentPlayer)) {
     u.skillTurnUsed = {};
+    if (isWolfkingS(u)) {
+      u.wolfHumanTargets = [];
+      u.wolfAttackChain = false;
+      u.wolfDashStage = 0;
+      u.wolfShiftGrantTurn = 0;
+      u.wolfExtraUsed = false;
+      u.wolfKillRefresh = false;
+      u.wolfActionsLeft = u.wolfForm === "wolf" ? 2 : 0;
+    }
     unitSkills(u).forEach((sk, i) => {
       if (sk && sk.perTurn) setSkillUses(s, u, i, sk.perTurn);
     });
@@ -2346,9 +2415,37 @@ function hasAnyMoveState(s, player) {
  * 最后手动提交 {type:"end"} 结束回合（仍禁止尚未行动就直接跳过）。 */
 function finish(s, u, isFree, keepOpen) {
   if (checkVictory(s)) return;
-  if (isFree) return; // 「不耗步」技能：不占行动机会、不结束回合
+  const wolfActions = !!(u && isWolfkingS(u) && u.wolfForm === "wolf");
+  if (isFree) {
+    if (wolfActions && u.wolfKillRefresh) u.wolfKillRefresh = false;
+    return; // 「不耗步」技能：不占行动机会、不结束回合
+  }
+  const wolfHumanChain = !!(u && isWolfHumanS(u) && u.wolfAttackChain);
   s.turnActionsLeft -= 1;
   s.turnActionUsed = s.turnActionsLeft <= 0;
+  if (wolfActions) {
+    if (u.wolfKillRefresh) {
+      u.wolfKillRefresh = false;
+      u.wolfActionsLeft = 2;
+      s.turnActionUsed = false;
+      s.turnActionsLeft = 0;
+      s.turnActorUid = u.uid;
+      u.wolfExtraUsed = true;
+    } else {
+      u.wolfActionsLeft = Math.max(0, (u.wolfActionsLeft || 0) - 1);
+      if (u.wolfActionsLeft > 0) {
+        s.turnActionUsed = false;
+        s.turnActionsLeft = 0;
+        s.turnActorUid = u.uid;
+        u.wolfExtraUsed = true;
+      }
+    }
+  }
+  if (wolfHumanChain) {
+    s.turnActionUsed = false;
+    s.turnActionsLeft = 0;
+    s.turnActorUid = u.uid;
+  }
 }
 function endTurnOnce(s) {
   const ended = s.currentPlayer;
@@ -2519,6 +2616,7 @@ function applyAction(state, player, action) {
                       size: 1, titanTurns: 0, hammerBuff: false,
                       guardMark: null, bondTargetUid: null, bondGuardianUid: null,
                       elementsUsed: [], soulDebt: 0, inheritedElement: null, inheritedElementUsed: false, elementLegacyUsed: false, waterGuard: null,
+                      wolfForm: "human", wolfHumanTargets: [], wolfAttackChain: false, wolfActionsLeft: 0, wolfDashStage: 0, wolfShiftGrantTurn: 0, wolfExtraUsed: false, wolfKillRefresh: false,
                       facing: player === 1 ? [0, 1] : [0, -1], rbStage: 0, rbBlade: null, rbDir: null, crowForm: null,
                       copiedSkill: null, copiedUses: 0, copiedFrom: null,
                       usesArr: heroSkills(def).map((sk) => (sk.uses == null ? 9999 : sk.uses)) };
@@ -2696,6 +2794,7 @@ function applyAction(state, player, action) {
   }
 
   if (act === "move") {
+    if (isWolfkingS(u) && u.wolfAttackChain) return err("猎人心流：本回合只能继续普通攻击或转换形态");
     if (isGrabbed(u)) return err("该英雄处于【抓取】状态，无法行动");
     if (isRooted(u)) return err("该英雄处于【定身】状态，无法移动");
     const isExtra = !canActNow(s, u);
@@ -2748,12 +2847,20 @@ function applyAction(state, player, action) {
 
   if (act === "attack") {
     if (isGrabbed(u)) return err("该英雄处于【抓取】状态，无法行动");
-    if (!canActNow(s, u)) return err("本回合已经行动过了");
+    const wolfHumanChain = isWolfHumanS(u) && u.wolfAttackChain;
+    if (!canActNow(s, u) && !wolfHumanChain) return err("本回合已经行动过了");
     const { r, c } = action.to || {};
-    const rawTarget = inB(r, c) ? s.board[r][c] : null;
     const t = unitAtS(s, r, c);
     if (!isUnit(t) || t.player === player) return err("无效的攻击目标");
     if (hiddenFromS(t, player)) return err("目标不可见");
+    let wolfLanding = null;
+    if (isWolfHumanS(u)) {
+      if (!wolfHumanCanAttackS(s, u, t)) return err("猎人心流：目标本回合已攻击过，或敌人另一侧没有合法落点");
+      wolfLanding = wolfHumanLandingS(s, u, t);
+      u.wolfHumanTargets = u.wolfHumanTargets || [];
+      if (!u.wolfHumanTargets.includes(t.uid)) u.wolfHumanTargets.push(t.uid);
+      u.wolfAttackChain = true;
+    }
     if (isTitanS(u)) {
       const pair = titanPairForS(s, u, r, c);
       if (!pair) return err("泰坦普攻只能选择与自身相邻的连续两格区域");
@@ -2814,9 +2921,17 @@ function applyAction(state, player, action) {
         applyNegativeStatus(s, t, "root", { damage: 0, turns: 1, label: "定身" });
       }
     }
+    if (wolfLanding) {
+      const ap = findPos(s, u);
+      if (ap && !s.board[wolfLanding.r][wolfLanding.c]) {
+        s.board[ap.r][ap.c] = null;
+        s.board[wolfLanding.r][wolfLanding.c] = u;
+        slog(s, "🌙 " + uname(s, u) + " 穿过 " + uname(s, t) + "，落在另一侧");
+      }
+    }
     // 普通攻击击杀 → 攻击者占据目标原先所在的格子（仅限相邻攻击；远程游侠不位移）
     // 仅在「伤害 / 护盾 / 闪避 / 锁血 / 死亡」全部结算完成后判定；夹击击杀同样生效
-    if (!isTitanS(t) && atkDist === 1 && t.hp <= 0 && !findPos(s, t) && !s.board[r][c]) {
+    if (!wolfLanding && !isTitanS(t) && atkDist === 1 && t.hp <= 0 && !findPos(s, t) && !s.board[r][c]) {
       const upos = findPos(s, u);
       if (upos && upos.r === from.r && upos.c === from.c) {
         s.board[from.r][from.c] = null;
@@ -2834,6 +2949,12 @@ function applyAction(state, player, action) {
     const idx = action.idx || 0;
     const sk = unitSkills(u)[idx] || heroDef(u.heroId).skill;
     if (!sk) return err("未知技能");
+    if (isWolfkingS(u) && u.wolfAttackChain && sk.type !== "wolfshift") {
+      return err("猎人心流：本回合只能继续普通攻击或转换形态");
+    }
+    if (isWolfkingS(u) && (u.wolfDashStage || 0) === 1 && sk.type !== "wolfhunter" && sk.type !== "wolfshift") {
+      return err("请先完成猎人心流第二段冲刺，或转换形态结束本次冲刺");
+    }
     if (isRooted(u) && isSelfMoveSkillS(u, sk)) return err("该英雄处于【定身】状态，无法使用位移技能");
     // 追猎：第二段待释放但已无有效标记目标 → 结束连招，回到第一段
     if (sk.type === "chase" && (u.chaseStage || 0) === 1 && chaseTargetsOf(s, u).length === 0) endChase(s, u);
@@ -2841,7 +2962,11 @@ function applyAction(state, player, action) {
     const isChase2 = sk.type === "chase" && (u.chaseStage || 0) === 1; // 追猎第二段不额外占次数
     const isWxtCombo = sk.type === "wxt" && (u.wxtStage || 0) >= 1; // 万象天引第二/三段不重复占整套次数
     const isTbCombo = sk.type === "thunderblade" && (u.rbStage || 0) > 0; // 雷鸣刀第二/三段共享整套次数
-    if (!isSd2 && !isChase2 && !isWxtCombo && !isTbCombo && skillUsesLeft(s, u, idx) <= 0) return err("技能次数不足");
+    const wolfSecond = sk.type === "wolfhunter" && (u.wolfDashStage || 0) === 1;
+    if (sk.type === "wolfhunter" && action.wolfStage != null && action.wolfStage !== (u.wolfDashStage || 0)) {
+      return err("猎人心流冲刺阶段不同步，请重新选择");
+    }
+    if (!wolfSecond && !isSd2 && !isChase2 && !isWxtCombo && !isTbCombo && skillUsesLeft(s, u, idx) <= 0) return err("技能次数不足");
     if (sk.oncePerTurn && skillUsedThisTurnS(s, u, idx)) return err("【" + sk.name + "】每个回合最多使用 1 次");
     if (sk.costSwords && (u.swords || 0) < sk.costSwords) return err("没有剑，无法发动剑圣");
     if (!skillFreeForS(u, sk) && !canActNow(s, u)) return err("本回合已经行动过了");
@@ -2862,7 +2987,72 @@ function applyAction(state, player, action) {
       return err("目标不可见");
     }
 
-    if (sk.type === "fiveelements") {
+    if (sk.type === "wolfshift") {
+      if (action.wolfForm != null && action.wolfForm !== u.wolfForm) {
+        return err("转换状态不同步，请刷新后重试");
+      }
+      const nextForm = u.wolfForm === "wolf" ? "human" : "wolf";
+      const fromHumanChain = isWolfHumanS(u) && !!u.wolfAttackChain;
+      u.wolfForm = nextForm;
+      u.wolfDashStage = 0;
+      // 人形态普攻记录 / 刷新机会跨形态保留；切回人形态仍不能改打移动或其他技能。
+      if (nextForm === "human") {
+        if (u.wolfExtraUsed && !s.turnActionUsed && s.turnActorUid === u.uid) {
+          s.turnActionUsed = true;
+          s.turnActionsLeft = 0;
+          s.turnActorUid = 0;
+        }
+        u.wolfActionsLeft = 0;
+        u.wolfExtraUsed = false;
+      } else {
+        u.wolfExtraUsed = false;
+        if (fromHumanChain) u.wolfActionsLeft = 0;
+      }
+      if (nextForm === "wolf" && !fromHumanChain && !s.turnActionUsed && (u.wolfActionsLeft || 0) === 0 && u.wolfShiftGrantTurn !== s.turnSerial) {
+        u.wolfActionsLeft = 2;
+        u.wolfShiftGrantTurn = s.turnSerial;
+      }
+      slog(s, "🌙 " + uname(s, u) + " 转换为" + (nextForm === "wolf" ? "【狼形态】" : "【人形态】"));
+    } else if (sk.type === "wolfhunter") {
+      if (u.wolfForm !== "wolf") return err("猎人心流（人形态）是被动技能");
+      const plan = wolfDashPlanForTargetS(s, u, r, c);
+      if (!plan) return err("猎人心流：该方向没有合法冲刺落点");
+      const stage = u.wolfDashStage || 0;
+      if (stage === 0) {
+        setSkillUses(s, u, idx, Math.max(0, skillUsesLeft(s, u, idx) - 1));
+      }
+      consumedHere = true;
+      if (plan.hit) {
+        applyDamage(s, plan.hit.unit, 1, u);
+        slog(s, "🐺 猎人心流" + (stage ? "第二段" : "第一段") + "命中 " + uname(s, plan.hit.unit) + "，造成 1 点伤害");
+      }
+      const old = findPos(s, u);
+      if (old && (old.r !== plan.dest.r || old.c !== plan.dest.c)) {
+        s.board[old.r][old.c] = null;
+        s.board[plan.dest.r][plan.dest.c] = u;
+      }
+      if (stage === 0 && plan.hit) {
+        u.wolfDashStage = 1;
+        slog(s, "🐺 请选择第二段冲刺方向", { only: player });
+        if (checkVictory(s)) return { ok: true, state: s };
+        return { ok: true, state: s };
+      }
+      u.wolfDashStage = 0;
+      slog(s, "🐺 猎人心流冲刺结束");
+    } else if (sk.type === "wolffullmoon") {
+      if (u.wolfForm === "wolf") return err("满月（狼形态）是被动技能");
+      let hit = 0;
+      const seen = new Set();
+      for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+        const t = unitAtS(s, from.r + dr, from.c + dc);
+        if (t && t.player !== player && !seen.has(t.uid)) {
+          seen.add(t.uid);
+          applyDamage(s, t, 1, u);
+          hit++;
+        }
+      }
+      slog(s, "🌕 " + uname(s, u) + " 释放【满月】，九宫格命中 " + hit + " 名敌人");
+    } else if (sk.type === "fiveelements") {
       const element = action.element;
       if (!ELEMENT_KEYS.includes(element)) return err("五元：未知元素");
       if ((u.elementsUsed || []).includes(element)) return err("五元：该元素本局已经使用过");
@@ -3737,7 +3927,7 @@ function applyAction(state, player, action) {
       u.skillTurnUsed = u.skillTurnUsed || {};
       u.skillTurnUsed[idx] = s.turnSerial || 0;
     }
-    if (!isSd2 && !isChase2 && !isWxtCombo && !isTbCombo && !consumedHere) setSkillUses(s, u, idx, Math.max(0, skillUsesLeft(s, u, idx) - 1));
+    if (!isSd2 && !isChase2 && !isWxtCombo && !isTbCombo && !consumedHere && sk.uses != null) setSkillUses(s, u, idx, Math.max(0, skillUsesLeft(s, u, idx) - 1));
     if (sk.costSwords) u.swords = Math.max(0, (u.swords || 0) - sk.costSwords);
     const isFree = freeAction;
     finish(s, u, isFree, !!(sk.free && !sk.perTurn));

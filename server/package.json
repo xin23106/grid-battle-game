@@ -4,7 +4,8 @@
   "description": "英雄战棋 · 在线对战的权威服务器（房间管理 + 回合同步 + 规则校验）",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node test_wolfking.js"
   },
   "dependencies": {
     "ws": "^8.18.0"

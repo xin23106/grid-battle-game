@@ -1427,6 +1427,38 @@
           spawn(tx, ty, 26, { color: "#fde68a", speed: 2.6, life: 520, size: 3 });
         }
         break;
+      case "wolfShift":
+        push({ kind: "ring", x, y, r0: geo.cell * 0.1, r1: geo.cell * 1.25, color: "#dbeafe", width: 4, dur: 620 });
+        push({ kind: "ring", x, y, r0: geo.cell * 0.9, r1: geo.cell * 0.1, color: "#93c5fd", width: 3, dur: 540, delay: 80 });
+        for (let i = 0; i < 4; i++) push({ kind: "ghost", x: x + Math.cos(i * Math.PI / 2) * geo.cell * 0.55, y: y + Math.sin(i * Math.PI / 2) * geo.cell * 0.55, r: geo.cell * 0.22, color: "#e0f2fe", dur: 360, delay: i * 40 });
+        spawn(x, y, 30, { color: "#dbeafe", speed: 2.2, life: 700, size: 2.5 });
+        if (m.caster) addMark("flash", m.caster.r, m.caster.c, "#f8fafc");
+        break;
+      case "wolfDash": {
+        const path = Array.isArray(m.path) ? m.path : [];
+        let lx = x, ly = y;
+        for (const [rr, cc] of path) {
+          const nx = px(cc), ny = py(rr);
+          push({ kind: "ghost", x: nx, y: ny, r: geo.cell * 0.24, color: "#cbd5e1", dur: 300, delay: 20 });
+          lx = nx; ly = ny;
+        }
+        push({ kind: "slash", x: lx, y: ly, angle: -0.7, len: geo.cell * 1.15, width: 5, color: "#f8fafc", dur: 300 });
+        push({ kind: "slash", x: lx, y: ly, angle: 0.7, len: geo.cell * 1.0, width: 4, color: "#fca5a5", dur: 330, delay: 45 });
+        push({ kind: "line", x, y, x2: lx, y2: ly, color: "#e2e8f0", width: 3, dur: 260, alpha: .8 });
+        if (m.hit) spawn(lx, ly, 24, { color: "#f1f5f9", speed: 2.8, life: 460, size: 2.4 });
+        break;
+      }
+      case "fullMoon":
+        push({ kind: "ring", x, y, r0: geo.cell * 0.15, r1: geo.cell * 1.8, color: "#f8fafc", width: 5, dur: 760 });
+        push({ kind: "ring", x, y, r0: geo.cell * 1.4, r1: geo.cell * 0.2, color: "#bfdbfe", width: 3, dur: 680, delay: 100 });
+        push({ kind: "wave", x, y, r1: geo.cell * 1.75, color: "#dbeafe", dur: 760 });
+        push({ kind: "rune", x, y, r: geo.cell * 0.55, color: "#f8fafc", sides: 8, dur: 760 });
+        spawn(x, y, 38, { color: "#e0f2fe", speed: 2.7, life: 850, size: 3 });
+        break;
+      case "moonRefresh":
+        push({ kind: "ring", x, y, r0: geo.cell * 0.1, r1: geo.cell * 1.15, color: "#fef3c7", width: 3, dur: 560 });
+        spawn(x, y, 24, { color: "#fde68a", speed: 2.4, life: 650, size: 2.2 });
+        break;
       case "soulBrand":
         if (tx != null) {
           push({ kind: "line", x, y, x2: tx, y2: ty, color: "#a855f7", width: 2.4, dur: 520, alpha: .85 });

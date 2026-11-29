@@ -35,6 +35,8 @@
     undead:    { c1:"#a3e635", c2:"#1e1b4b", c3:"#e9d5ff", weapon:"staff", aura:"void", build:"robed", head:"hood", acc:"cape", sigil:"drop", dur:360, tilt:3 },
     minion:    { c1:"#a3e635", c2:"#1f2937", c3:"#d9f99d", weapon:"claw", aura:"void", build:"lean", head:"mask", acc:"none", sigil:"diamond", dur:300, tilt:4 },
     timewalker:{ c1:"#22d3ee", c2:"#1e1b4b", c3:"#cffafe", weapon:"scepter", aura:"void", build:"robed", head:"halo", acc:"cape", sigil:"eye", dur:280, tilt:3 },
+    wolfking:  { c1:"#dbeafe", c2:"#1e3a8a", c3:"#f8fafc", weapon:"blade", aura:"moon", build:"lean", head:"hood", acc:"scarf", sigil:"star", dur:290, tilt:4 },
+    wolfking_wolf:{ c1:"#cbd5e1", c2:"#7f1d1d", c3:"#f1f5f9", weapon:"claw", aura:"moon", build:"heavy", head:"horns", acc:"tail", sigil:"claw", dur:260, tilt:7 },
   };
   const DEFAULT = { c1:"#93c5fd", c2:"#334155", c3:"#e2e8f0", weapon:"sword", aura:"default", build:"lean", head:"hood", acc:"none", sigil:"diamond", dur:340, tilt:4 };
 
@@ -188,16 +190,18 @@
       '</svg>';
   }
 
-  function visualHTML(id, extraClass) {
-    const L = look(id);
+  function visualHTML(id, extraClass, form) {
+    const artId = id === "wolfking" && form === "wolf" ? "wolfking_wolf" : id;
+    const L = look(artId);
     return '<span class="hero-aura aura-' + L.aura + '"></span>' +
       '<span class="hero-particle-field" aria-hidden="true"><i></i><i></i><i></i></span>' +
-      '<span class="hero-figure-wrap ' + (extraClass || "") + '">' + figureSVG(id) + '</span>';
+      '<span class="hero-figure-wrap ' + (extraClass || "") + '">' + figureSVG(artId) + '</span>';
   }
 
-  function applyVars(el, id) {
+  function applyVars(el, id, form) {
     if (!el) return;
-    const L = look(id);
+    const artId = id === "wolfking" && form === "wolf" ? "wolfking_wolf" : id;
+    const L = look(artId);
     el.style.setProperty("--c1", L.c1);
     el.style.setProperty("--c2", L.c2);
     el.style.setProperty("--c3", L.c3);
@@ -219,6 +223,7 @@
     wxt:"pull", metalpierce:"ranged", metalarmor:"defense", metaltide:"buff", meditate:"lotus",
     divinepalm:"thrust", stealth:"stealth", mistdash:"dash", shadowfang:"slash",
     push:"thrust", charge:"dash", raikiri:"ranged", thunderblade:"dash", crosstep:"dash", riftslash:"dash", voidstep:"teleport", holyguard:"defense", warhammer:"thrust", titan:"defense", guardianmark:"defense", destinybond:"channel", fiveelements:"channel", soulbrand:"channel", soulclear:"ranged",
+    wolfshift:"summon", wolfhunter:"dash", wolffullmoon:"area",
     susano_dash:"dash", susano_pull:"pull", susano_arrow:"ranged", susano_crow:"summon",
   };
   function poseFor(heroId, skill, stage) {
@@ -329,6 +334,12 @@
       else inner = '<path d="M12 2 Q18 7 18 13 Q18 20 12 22 Q6 20 6 13 Q6 7 12 2 Z" fill="none" stroke="currentColor" stroke-width="2"/>';
     } else if (/fiveelements|mage/.test(t)) {
       inner = '<path d="M12 2 L15 9 L22 12 L15 15 L12 22 L9 15 L2 12 L9 9 Z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="3" fill="currentColor"/>';
+    } else if (/wolfshift/.test(t)) {
+      inner = '<circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 4.5 A7.5 7.5 0 0 0 12 19.5 A5 7.5 0 0 1 12 4.5 Z" fill="currentColor" opacity=".7"/><path d="M4 12 H1 M20 12 H23 M12 1 V4 M12 20 V23" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>';
+    } else if (/wolfhunter/.test(t)) {
+      inner = '<path d="M4 4 Q8 10 12 12 Q16 14 20 20 M8 3 Q10 9 13 11 M3 8 Q9 10 11 13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/><path d="M15 7 H22 M15 12 H22 M15 17 H22" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" opacity=".8"/>';
+    } else if (/wolffullmoon/.test(t)) {
+      inner = '<circle cx="12" cy="10" r="6.5" fill="currentColor" opacity=".9"/><path d="M5 19 Q12 15 19 19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M2 8 L5 10 M22 8 L19 10 M6 2 L8 5 M18 2 L16 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>';
     } else if (/soulbrand/.test(t)) {
       inner = '<path d="M7 4 Q3 12 7 20 M17 4 Q21 12 17 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M8 8 H16 M8 16 H16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/>';
     } else if (/soulclear/.test(t)) {

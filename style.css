@@ -3105,3 +3105,58 @@ html, body {
 .cell.soul-marked .unit { box-shadow: 0 0 0 1px rgba(168,85,247,.7), 0 0 18px rgba(126,34,206,.36); }
 .cell.soul-debt .unit { filter: drop-shadow(0 0 5px rgba(168,85,247,.42)); }
 @keyframes soulMarkPulse { 0%,100% { opacity: .55; transform: scale(.9) rotate(-5deg); } 50% { opacity: 1; transform: scale(1.1) rotate(5deg); } }
+
+/* ---------------- 满月狼王：双形态与月光表现 ---------------- */
+.aura-moon .hero-aura {
+  background: radial-gradient(ellipse, rgba(226, 232, 240, .48), rgba(147, 197, 253, .18) 52%, transparent 70%);
+  animation: moonAuraPulse 3.4s ease-in-out infinite;
+}
+.aura-moon .hero-particle-field i {
+  background: #f8fafc;
+  box-shadow: 0 0 9px #bfdbfe;
+  animation: moonMoteRise 4.2s ease-in-out infinite;
+}
+.aura-moon::after {
+  content: "";
+  position: absolute;
+  inset: 8% 14% 22%;
+  border-radius: 50%;
+  border: 1px solid rgba(248, 250, 252, .48);
+  box-shadow: 0 0 14px rgba(219, 234, 254, .35);
+  animation: auraSpin 9s linear infinite;
+}
+.cell.wolf-form .unit {
+  box-shadow: 0 0 0 2px rgba(226, 232, 240, .8), 0 0 18px rgba(148, 163, 184, .65);
+}
+.cell.wolf-human-form .unit {
+  box-shadow: 0 0 0 1px rgba(191, 219, 254, .7), 0 0 14px rgba(96, 165, 250, .35);
+}
+.wolf-form-glyph {
+  position: absolute;
+  top: 1px;
+  right: 3px;
+  font-size: 10px;
+  line-height: 1;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .75));
+  pointer-events: none;
+}
+.cell.wolf-form .unit-name { color: #f8fafc; text-shadow: 0 1px 3px #0f172a; }
+.unit-pose-summon[data-hero="wolfking"] .hero-figure-wrap,
+.unit-pose-dash[data-hero="wolfking"] .hero-figure-wrap,
+.unit-pose-area[data-hero="wolfking"] .hero-figure-wrap {
+  animation: wolfPose .48s ease-out;
+}
+@keyframes moonAuraPulse {
+  0%, 100% { opacity: .62; transform: scale(.96); }
+  50% { opacity: 1; transform: scale(1.05); }
+}
+@keyframes moonMoteRise {
+  0% { transform: translateY(12px); opacity: .2; }
+  35% { opacity: .95; }
+  100% { transform: translateY(-15px); opacity: 0; }
+}
+@keyframes wolfPose {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.06) rotate(-2deg); }
+  100% { transform: scale(1); }
+}
