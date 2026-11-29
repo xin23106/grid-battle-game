@@ -2001,6 +2001,8 @@ function applyDamage(s, target, amount, source, opts) {
   const pos = findPos(s, target);
   if (isMirrorS(target)) {
     if (!pos || amount <= 0) return 0;
+    if (!s.undoLocked) slog(s, "🪞 镜影分身受到伤害：本回合悔棋已锁定", { only: target.player });
+    s.undoLocked = true;
     s.board[pos.r][pos.c] = null;
     slog(s, "🪞 " + uname(s, target) + " 破碎（受到任意伤害立即消失）", { only: target.player });
     if (source && !source.sword && !isMirrorS(source) && source.player !== target.player && findPos(s, source)) {
@@ -2016,6 +2018,11 @@ function applyDamage(s, target, amount, source, opts) {
   if (isFormImmuneS(target)) {
     slog(s, (isCrowFormS(target) ? "🪶 鸦天狗·无敌：" : "🛡 禅坐·无敌：") + uname(s, target) + " 免疫了本次伤害");
     return 0;
+  }
+  // 镜影本体受到伤害：本回合禁止悔棋重开伤害结算。
+  if (amount > 0 && target && target.heroId === "mirror") {
+    if (!s.undoLocked) slog(s, "🪞 镜影受到伤害：本回合悔棋已锁定", { only: target.player });
+    s.undoLocked = true;
   }
   // 灵魂烙印：被烙印英雄造成的所有伤害 -0.5（统一在伤害入口结算）。
   if (!opts.skipProtection && amount > 0 && source && soulAttackPenaltyS(source) > 0) {

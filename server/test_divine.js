@@ -139,4 +139,20 @@ function act(s, player, action) {
   assert.strictEqual(s.elementFields.find((f) => f.id === 99).triggered, true);
 }
 
+/* 镜影本体 / 镜影分身受到伤害：锁定本回合悔棋 */
+{
+  let s = state();
+  const m = put(s, "mirror", 1, 4, 2);
+  const e = put(s, "mage", 2, 4, 3);
+  R.applyDamage(s, m, 1, e);
+  assert.strictEqual(s.undoLocked, true, "镜影本体受伤应锁悔棋");
+
+  s = state();
+  const src = put(s, "mage", 1, 4, 2);
+  const clone = { mirror: true, uid: s.unitSeq++, player: 2, heroId: "mirror", hp: 1, maxHp: 1 };
+  s.board[4][3] = clone;
+  R.applyDamage(s, clone, 1, src);
+  assert.strictEqual(s.undoLocked, true, "镜影分身受伤应锁悔棋");
+}
+
 console.log("divine talisman tests passed");

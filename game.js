@@ -4345,6 +4345,8 @@ function applyDamage(target, amount, kind, source, opts) {
   // 镜影·镜像：1 点生命，受到任意正伤害立即破碎；破碎反伤由独立被动结算
   if (isMirror(target)) {
     if (!pos || amount <= 0) return 0;
+    if (!undoLocked) addLog("🪞 镜影分身受到伤害：本回合悔棋已锁定。");
+    undoLocked = true;
     board[pos.r][pos.c] = null;
     addLog("🪞 " + label(target) + " 破碎（受到任意伤害立即消失）。");
     fx.push({ r: pos.r, c: pos.c, text: "破碎", kind: "skill" });
@@ -4364,6 +4366,11 @@ function applyDamage(target, amount, kind, source, opts) {
     addLog("💧 水之庇护：" + label(target) + " 处于无敌状态，免疫本次伤害。");
     if (pos && window.BFX) window.BFX.cast({ type: "waterGuard", heroId: "mage", caster: pos });
     return 0;
+  }
+  // 镜影本体受到伤害：本回合禁止悔棋重开伤害结算。
+  if (amount > 0 && target && target.heroId === "mirror") {
+    if (!undoLocked) addLog("🪞 镜影受到伤害：本回合悔棋已锁定。");
+    undoLocked = true;
   }
   // 禅坐 / 鸦天狗：完全免疫伤害（含黑炎、毒雾等持续伤害）
   if (isFormImmune(target)) {
