@@ -5794,8 +5794,11 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
     return; // 尚未结算，等待攻击目标
   }
 
+  // 裂空斩第一段（选择锚点九宫格落点）需要在本地先确定 landing，
+  // 第二段点击敌人时再把 reposition + 目标一起发给服务器。
+  const riftLocalLanding = s.type === "riftslash" && !(skillSub && skillSub.kind === "rift-landing");
   // 花木兰·所向披靡：直接选择普通攻击范围内的相邻敌人（方向由目标位置决定）
-  if (gameMode === "online") {
+  if (gameMode === "online" && !riftLocalLanding) {
     onlineForward({
       type: "skill",
       from: { r, c },
