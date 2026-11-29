@@ -536,8 +536,8 @@ function berserkerBlock(u) {
   return berserkerStage(u) >= 3;
 }
 const hasSuperArmor = (s, u) => isLoneActive(s, u) || berserkerStage(u) >= 2;
-const attackerBonus = (s, u) => (s.assaultPlayer === u.player ? 1 : 0) + (isLoneActive(s, u) ? 1 : 0) -
-  (u.statuses && u.statuses.soulMark && u.statuses.soulMark.turns > 0 ? 0.5 : 0);
+const attackerBonus = (s, u) => (s.assaultPlayer === u.player ? 1 : 0) + (isLoneActive(s, u) ? 1 : 0);
+const soulAttackPenaltyS = (u) => (u && u.statuses && u.statuses.soulMark && u.statuses.soulMark.turns > 0 ? 0.5 : 0);
 /* 负面状态：伤害先结算，负面效果受霸体免疫 */
 function applyNegativeStatus(s, target, kind, opts) {
   opts = opts || {};
@@ -1501,7 +1501,7 @@ function flankInfo(s) {
     if (!isUnit(u) || isMirrorS(u)) continue;
     const d = info.get(u.uid);
     if (!d) continue;
-    d.immune = isLoneActive(s, u) || isTitanS(u);         // 孤胆 / 泰坦形态免疫夹击
+    d.immune = isLoneActive(s, u) || isTitanS(u) || !!(u.heroId === "thunder" && (u.empowerTurns || 0) > 0); // 孤胆 / 泰坦 / 雷霆万钧强化免夹击
     d.flanked = d.base && !d.protected && !d.immune;
     d.bonus = d.flanked ? d.count - 1 : 0;
   }
@@ -1765,6 +1765,10 @@ function applyDamage(s, target, amount, source, opts) {
   if (isFormImmuneS(target)) {
     slog(s, (isCrowFormS(target) ? "🪶 鸦天狗·无敌：" : "🛡 禅坐·无敌：") + uname(s, target) + " 免疫了本次伤害");
     return 0;
+  }
+  // 灵魂烙印：被烙印英雄造成的所有伤害 -0.5（统一在伤害入口结算）。
+  if (!opts.skipProtection && amount > 0 && source && soulAttackPenaltyS(source) > 0) {
+    amount = Math.max(0, amount - soulAttackPenaltyS(source));
   }
   // 舍身守护：优先于命运羁绊，拦截目标下一次独立伤害事件。
   if (!opts.skipProtection && amount > 0 && target.guardMark) {
@@ -2103,7 +2107,7 @@ function applyElementEffectS(s, u, element, r, c, sk) {
       slog(s, "⚡ 雷罚命中 " + uname(s, t) + "，造成 0.5 点伤害" + (res.applied ? "并眩晕 1 回合" : "（控制被抵抗）"));
     } else slog(s, "⚡ 雷罚命中 " + uname(s, t) + "，造成 0.5 点伤害");
   } else if (element === "fire") {
-    if (!inB(r, c) || s.board[r][c]) return "火焰领域：落点必须是空格";
+    if (!inB(r, c)) return "火焰领域：落点不合法";
     if (!s.elementFields) s.elementFields = [];
     if (!s.elementFieldSeq) s.elementFieldSeq = 0;
     s.elementFields.push({ id: ++s.elementFieldSeq, kind: "fire", owner: u.player, r, c, turns: 2 });
@@ -2841,7 +2845,11 @@ function applyAction(state, player, action) {
     if (sk.oncePerTurn && skillUsedThisTurnS(s, u, idx)) return err("【" + sk.name + "】每个回合最多使用 1 次");
     if (sk.costSwords && (u.swords || 0) < sk.costSwords) return err("没有剑，无法发动剑圣");
     if (!skillFreeForS(u, sk) && !canActNow(s, u)) return err("本回合已经行动过了");
-    slog(s, uname(s, u) + " 释放【" + sk.name + "】");
+    if (sk.type === "mirrorclone" || sk.type === "mirrorshift") {
+      slog(s, uname(s, u) + " 释放【" + sk.name + "】", { only: player });
+    } else {
+      slog(s, uname(s, u) + " 释放【" + sk.name + "】");
+    }
     const freeAction = skillFreeForS(u, sk); // 结算前判定：追猎会改动 chaseStage，放到最后会翻转结果
     let consumedHere = false; // 追猎第一段在分支内「先扣次数再结算」
     const { r, c } = action.to || {};

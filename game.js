@@ -26,7 +26,7 @@ const DIRS = [
 
 const ELEMENTS = {
   thunder: { key: "thunder", name: "雷", skill: "雷罚", icon: "⚡", color: "#a78bfa", desc: "雷电之主同范围一名敌人受 0.5 伤并眩晕 1 回合。" },
-  fire: { key: "fire", name: "火", skill: "火焰领域", icon: "🔥", color: "#fb923c", desc: "任意空格放置火焰 2 回合；每回合灼烧九宫格内一名敌人 1 点。" },
+  fire: { key: "fire", name: "火", skill: "火焰领域", icon: "🔥", color: "#fb923c", desc: "任意位置放置火焰 2 回合（可覆盖单位/障碍）；每回合灼烧九宫格内一名敌人 1 点。" },
   wood: { key: "wood", name: "木", skill: "木缚", icon: "🌿", color: "#4ade80", desc: "任意 2×2 区域：敌人受 0.5 伤并定身 2 回合。" },
   wind: { key: "wind", name: "风", skill: "风眼", icon: "🌪", color: "#a5f3fc", desc: "雷电之主同范围放置风眼 3 回合，每回合将 5×5 内敌人拉近 1 格。" },
   water: { key: "water", name: "水", skill: "水之庇护", icon: "💧", color: "#60a5fa", desc: "保护一名友军 1 回合：无敌且不能行动；结束时九宫格反击 1 伤。" },
@@ -395,7 +395,8 @@ function computeElementTargets(u, element) {
       if (t && t.player !== u.player && !hiddenFrom(t, u.player)) out.push([rr, cc]);
     }
   } else if (element === "fire") {
-    for (let rr = 0; rr < SIZE; rr++) for (let cc = 0; cc < SIZE; cc++) if (!board[rr][cc]) out.push([rr, cc]);
+    // 火焰是独立场地，可以放在单位、石柱、锤子等实体所在的格子。
+    for (let rr = 0; rr < SIZE; rr++) for (let cc = 0; cc < SIZE; cc++) out.push([rr, cc]);
   } else if (element === "wood") {
     for (let ar = 0; ar < SIZE - 1; ar++) for (let ac = 0; ac < SIZE - 1; ac++) {
       let has = false;
@@ -473,7 +474,7 @@ function useElementEffect(u, tr, tc, cast) {
       try { window.BFX.cast({ type: "elementThunder", heroId: "mage", caster: p, target: { r: tr, c: tc } }); } catch (e) { /* ignore */ }
     }
   } else if (element === "fire") {
-    if (!inBounds(tr, tc) || board[tr][tc]) { addLog("火焰领域：请选择棋盘上的合法空格。"); render(); return false; }
+    if (!inBounds(tr, tc)) { addLog("火焰领域：请选择棋盘上的合法位置。"); render(); return false; }
     const f = { id: ++elementFieldSeq, kind: "fire", owner: u.player, r: tr, c: tc, turns: 2 };
     elementFields.push(f);
     addLog("🔥 火焰领域生成于 (" + (tr + 1) + "," + (tc + 1) + ")，持续 2 回合。");
@@ -1268,13 +1269,15 @@ function hasSuperArmor(u) {
 }
 /* 夹击免疫：孤胆侠激活时、山丘之王泰坦形态期间免疫夹击加成。 */
 function flankImmune(u) {
-  return isLoneActive(u) || isTitan(u);
+  return isLoneActive(u) || isTitan(u) || !!(u && u.heroId === "thunder" && (u.empowerTurns || 0) > 0);
 }
 /* 攻击方伤害加成：猛攻令 +1 / 孤胆（无友军）+1；狂化只加普通攻击，故不放在这里。 */
 function attackerBonus(u) {
   if (!u || u.sword) return 0;
-  return assaultBonus(u.player) + (isLoneActive(u) ? 1 : 0) -
-    (u.statuses && u.statuses.soulMark && u.statuses.soulMark.turns > 0 ? 0.5 : 0);
+  return assaultBonus(u.player) + (isLoneActive(u) ? 1 : 0);
+}
+function soulAttackPenalty(u) {
+  return u && u.statuses && u.statuses.soulMark && u.statuses.soulMark.turns > 0 ? 0.5 : 0;
 }
 /* 技能是否被负面状态禁止（抓取 / 眩晕；定身只禁止位移类技能） */
 function isWaterGuarded(u) {
@@ -3886,6 +3889,10 @@ function applyDamage(target, amount, kind, source, opts) {
     if (pos && window.BFX) window.BFX.cast({ type: crow ? "crowGuard" : "meditateGuard", heroId: target.heroId, caster: pos });
     if (window.SFX) window.SFX.play(crow ? "crowGuard" : "meditateGuard", { hero: target.heroId });
     return 0;
+  }
+  // 灵魂烙印：被烙印英雄造成的所有伤害 -0.5（统一在伤害入口结算）。
+  if (!opts.skipProtection && amount > 0 && source && soulAttackPenalty(source) > 0) {
+    amount = Math.max(0, amount - soulAttackPenalty(source));
   }
   // 舍身守护：优先于命运羁绊，拦截目标下一次独立伤害事件。
   if (!opts.skipProtection && amount > 0 && target.guardMark) {
