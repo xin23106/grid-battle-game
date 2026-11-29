@@ -1528,7 +1528,7 @@ function createState() {
            turnActionsMax: 1, turnActionsLeft: 1, turnActorUid: 0, empowerTurnActive: false, undoLocked: false,
            talisman: { 1: drawTalismanId(), 2: null }, talismanUsed: { 1: false, 2: false }, wildcards: cardSlotsWildcards(cardSlots),
            talismanChoice: { player: 2, options: p2Options, done: false }, divineOffer: null,
-           assaultPlayer: 0, guardPlayer: 0, extraMoves: 0, extraTurnPending: false, graveyard: [], mists: {}, blackFlames: {}, elementFields: [], elementFieldSeq: 0, meteors: [], meteorSeq: 0, crosses: [], crossSeq: 0,
+           assaultPlayer: 0, guardPlayer: 0, guardTurns: 0, extraMoves: 0, extraTurnPending: false, graveyard: [], mists: {}, blackFlames: {}, elementFields: [], elementFieldSeq: 0, meteors: [], meteorSeq: 0, crosses: [], crossSeq: 0,
            timeAnchors: [], timeAnchorSeq: 0, holyDomains: [], holyDomainSeq: 0,
            stats: { damage: { 1: 0, 2: 0 }, kills: { 1: 0, 2: 0 }, startedAt: 0, endedAt: 0, lastKiller: null },
            log: [], logSeq: 0, _undo: [] };
@@ -2531,7 +2531,11 @@ function beginTurn(s) {
   s.turnActionsLeft = s.turnActionsMax;
   s.turnActorUid = emp ? emp.uid : 0;
   if (s.assaultPlayer && s.assaultPlayer !== s.currentPlayer) s.assaultPlayer = 0;
-  if (s.guardPlayer === s.currentPlayer) s.guardPlayer = 0;
+  // 坚守令在受保护方每个真实回合开始时扣减，持续到对手接下来的两个回合结束。
+  if (!isExtraTurn && s.guardPlayer === s.currentPlayer && (s.guardTurns || 0) > 0) {
+    s.guardTurns -= 1;
+    if (s.guardTurns <= 0) { s.guardTurns = 0; s.guardPlayer = 0; }
+  }
   if (s.phase === "battle") slog(s, "—— 轮到 玩家" + s.currentPlayer + " ——");
 }
 /* 「不耗步」技能：perTurn / free / dash 不占用行动机会 */
@@ -2959,7 +2963,7 @@ function applyAction(state, player, action) {
     switch (t.effect) {
       case "assault": s.assaultPlayer = player; slog(s, "🔥 本回合玩家" + player + " 造成的伤害 +1"); break;
       case "march": s.extraTurnPending = true; slog(s, "🐎 玩家" + player + " 本回合结束后获得一个额外回合"); break;
-      case "guard": s.guardPlayer = player; slog(s, "🛡 玩家" + player + " 的英雄在下个对手回合受到的伤害 -1"); break;
+      case "guard": s.guardPlayer = player; s.guardTurns = 2; slog(s, "🛡 玩家" + player + " 的英雄在对手接下来的两个回合受到的每次伤害 -1"); break;
       case "refresh": {
         const u = hasTo && inB(to.r, to.c) ? s.board[to.r][to.c] : null;
         if (!isUnit(u) || u.player !== player) return err("请选择一名己方存活英雄");

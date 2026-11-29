@@ -182,7 +182,7 @@ let divineOfferDismissed = false;      // 请神令抽卡弹窗被主动关闭
 let onlineTalismanChoice = null;       // 联机后手开局锦囊二选一：{ player, options }
 let onlineTalismanChoicePending = false;
 let talismanChoiceModal = null;        // 二选一弹窗 DOM
-let talismanBuff = { assaultPlayer: 0, guardPlayer: 0 }; // 猛攻令 / 坚守令 生效阵营
+let talismanBuff = { assaultPlayer: 0, guardPlayer: 0, guardTurns: 0 }; // 猛攻令 / 坚守令 生效阵营与剩余对手回合
 let extraMoves = 0;                    // （已废弃）行军令旧机制：本回合额外移动次数
 let extraTurnPending = false;          // 行军令：本回合结束后，当前玩家额外获得一个完整回合
 let graveyard = [];                    // 阵亡记录（供还魂令）
@@ -1753,7 +1753,7 @@ function assaultBonus(player) {
   return talismanBuff.assaultPlayer === player ? 1 : 0;
 }
 function guardOn(player) {
-  return talismanBuff.guardPlayer === player;
+  return talismanBuff.guardPlayer === player && (talismanBuff.guardTurns || 0) > 0;
 }
 function drawTalismanId() {
   return TALISMANS[Math.floor(Math.random() * TALISMANS.length)].id;
@@ -2357,7 +2357,7 @@ function applyHistorySnapshot(s) {
   placedIds = s.placedIds || { 1: [], 2: [] };
   talisman = s.talisman || talisman;
   talismanUsed = s.talismanUsed || talismanUsed;
-  talismanBuff = s.talismanBuff || { assaultPlayer: 0, guardPlayer: 0 };
+  talismanBuff = s.talismanBuff || { assaultPlayer: 0, guardPlayer: 0, guardTurns: 0 };
   extraMoves = s.extraMoves || 0;
   graveyard = s.graveyard || [];
   reviveOptions = [];
@@ -2465,7 +2465,7 @@ function init() {
   talismanTargets = [];
   divineOffer = null;
   divineOfferDismissed = false;
-  talismanBuff = { assaultPlayer: 0, guardPlayer: 0 };
+  talismanBuff = { assaultPlayer: 0, guardPlayer: 0, guardTurns: 0 };
   extraMoves = 0;
   graveyard = [];
   reviveOptions = [];
@@ -2685,7 +2685,11 @@ function beginTurn() {
   extraMoves = 0;
   // 锦囊：清理只为上一方生效的临时效果
   if (talismanBuff.assaultPlayer && talismanBuff.assaultPlayer !== currentPlayer) talismanBuff.assaultPlayer = 0;
-  if (talismanBuff.guardPlayer === currentPlayer) talismanBuff.guardPlayer = 0; // 坚守令持续到本方下个回合开始
+  // 坚守令：在受保护方每个真实回合开始时扣减，持续到对手接下来的两个回合结束。
+  if (!isExtraTurn && talismanBuff.guardPlayer === currentPlayer && (talismanBuff.guardTurns || 0) > 0) {
+    talismanBuff.guardTurns -= 1;
+    if (talismanBuff.guardTurns <= 0) { talismanBuff.guardTurns = 0; talismanBuff.guardPlayer = 0; }
+  }
   clearSelection();
   if (window.SFX) window.SFX.unlock();
   if (phase === "battle") {
@@ -8318,7 +8322,8 @@ function useTalismanEffect(id, tr, tc, choiceId) {
     }
     case "guard":
       talismanBuff.guardPlayer = player;
-      addLog("🛡 玩家" + player + " 使用【坚守令】：己方英雄在对手的下一个回合受到的伤害 -1。");
+      talismanBuff.guardTurns = 2;
+      addLog("🛡 玩家" + player + " 使用【坚守令】：己方英雄在对手接下来的两个回合受到的每次伤害 -1。");
       break;
     case "heal": {
       const u = tr != null ? board[tr][tc] : null;
@@ -12059,7 +12064,7 @@ function applyRemoteState(state) {
   divineOffer = state.divineOffer ? JSON.parse(JSON.stringify(state.divineOffer)) : null;
   if (state.graveyard) graveyard = state.graveyard.slice();
   if (state.assaultPlayer != null || state.guardPlayer != null) {
-    talismanBuff = { assaultPlayer: state.assaultPlayer || 0, guardPlayer: state.guardPlayer || 0 };
+    talismanBuff = { assaultPlayer: state.assaultPlayer || 0, guardPlayer: state.guardPlayer || 0, guardTurns: state.guardTurns || 0 };
   }
   if (state.extraMoves != null) extraMoves = state.extraMoves;
   if (state.extraTurnPending != null) extraTurnPending = !!state.extraTurnPending;
@@ -12712,7 +12717,7 @@ window.GameAPI = {
     talismanTargets = [];
     divineOffer = null;
     divineOfferDismissed = false;
-    talismanBuff = { assaultPlayer: 0, guardPlayer: 0 };
+    talismanBuff = { assaultPlayer: 0, guardPlayer: 0, guardTurns: 0 };
     extraMoves = 0;
     graveyard = [];
     reviveOptions = [];

@@ -53,7 +53,7 @@ const TALISMANS = [
     name: "坚守令",
     icon: "🛡️",
     target: "none",
-    desc: "己方英雄在对手的下一个回合受到的每次伤害减少 1 点（最低减到 0）。",
+    desc: "己方英雄在对手接下来的两个回合受到的每次伤害减少 1 点（最低减到 0）。",
     effect: "guard",
   },
   {

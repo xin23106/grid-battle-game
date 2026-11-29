@@ -88,4 +88,27 @@ function act(s, player, action) {
   assert.strictEqual(DEFS.berserker.skill.name, originalSkillName, "原英雄技能不得被覆盖");
 }
 
+/* 坚守令：持续两个对手回合，额外回合不扣减 */
+{
+  let s = state();
+  put(s, "berserker", 1, 4, 2);
+  put(s, "mage", 2, 0, 0);
+  s.talisman[1] = "guard";
+  s.talismanUsed[1] = false;
+  s = act(s, 1, { type: "talisman", id: "guard" });
+  assert.strictEqual(s.guardPlayer, 1);
+  assert.strictEqual(s.guardTurns, 2);
+  s.turnActionsLeft = 0; s.turnActionUsed = true;
+  s = act(s, 1, { type: "end" }); // 玩家2的对手回合
+  s.turnActionsLeft = 0; s.turnActionUsed = true;
+  s = act(s, 2, { type: "end" }); // 回到玩家1，剩余1
+  assert.strictEqual(s.guardTurns, 1);
+  s.turnActionsLeft = 0; s.turnActionUsed = true;
+  s = act(s, 1, { type: "end" });
+  s.turnActionsLeft = 0; s.turnActionUsed = true;
+  s = act(s, 2, { type: "end" });
+  assert.strictEqual(s.guardTurns, 0);
+  assert.strictEqual(s.guardPlayer, 0);
+}
+
 console.log("divine talisman tests passed");

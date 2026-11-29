@@ -615,7 +615,7 @@
     if (t.effect === "revive") return ["复活至 3 HP"];
     if (t.effect === "march") return ["额外回合 ×1"];
     if (t.effect === "refresh") return ["技能次数 → 上限"];
-    if (t.effect === "guard") return ["每次伤害 −1"];
+    if (t.effect === "guard") return ["每次伤害 −1", "持续 2 个对手回合"];
     if (t.effect === "heal") return ["恢复 " + (t.heal == null ? 2 : t.heal) + " HP"];
     if (t.effect === "divine") return ["未登场技能 ×2 → 赋予 1 名友军"];
     if (t.effect === "omni") return ["普通锦囊 ×" + TALISMAN_LIST().filter((x) => x.effect !== "omni" && x.effect !== "divine").length];
