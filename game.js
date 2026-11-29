@@ -648,39 +648,6 @@ function isDragonIce(u) {
 function isDragonFire(u) {
   return isDragonknight(u) && u.dragonForm === "fire";
 }
-function dragonFrontAttackTargets(u, pos) {
-  const out = [];
-  if (!isDragonForm(u) || !pos) return out;
-  const [dr, dc] = faceDir(u);
-  for (let k = 1; k <= 2; k++) {
-    const rr = pos.r + dr * k, cc = pos.c + dc * k;
-    if (!inBounds(rr, cc)) break;
-    const raw = board[rr][cc];
-    const t = unitAt(rr, cc);
-    if (t && t !== u && !t.sword && t.player !== u.player) {
-      out.push({ r: rr, c: cc, target: t });
-      break; // 第一格有敌人时不能越过它攻击第二格
-    }
-    if (raw) break; // 友军 / 石柱 / 锤子 / 剑 / 泰坦占位都会阻挡直线
-  }
-  return out;
-}
-function dragonCanNormalAttack(u, target) {
-  if (!isDragonForm(u) || !target || target.player === u.player) return false;
-  const pos = findPos(u);
-  const tp = findPos(target);
-  if (!pos || !tp) return false;
-  const [dr, dc] = faceDir(u);
-  for (let k = 1; k <= 2; k++) {
-    const rr = pos.r + dr * k, cc = pos.c + dc * k;
-    if (rr !== tp.r || cc !== tp.c) {
-      if (inBounds(rr, cc) && (board[rr][cc] || unitAt(rr, cc))) return false;
-      continue;
-    }
-    return true;
-  }
-  return false;
-}
 /* 人形态冲阵：撞到第一个英雄/障碍前停止；友军与障碍均阻挡。 */
 function dragonChargePlans(u) {
   const p = findPos(u);
@@ -2970,21 +2937,14 @@ function computeTargets() {
       // 石柱：阻挡移动，也不能被普通攻击
     } else if (isTitanPart(raw)) {
       // 泰坦占位：可攻击敌方泰坦（解析到 2×2 锚点），但仍阻挡进入
-      if (t && t !== u && t.player !== u.player && (!isDragonForm(u) || dragonCanNormalAttack(u, t))) attackTargets.push([nr, nc]);
+      if (t && t !== u && t.player !== u.player) attackTargets.push([nr, nc]);
     } else if (t && t !== u && t.player !== u.player) {
       if (isWolfHuman(u) && !wolfHumanCanAttack(u, t)) continue;
-      if (isDragonForm(u) && !dragonCanNormalAttack(u, t)) continue;
       attackTargets.push([nr, nc]);
     }
   }
-  // 龙骑士·龙形态：普通攻击沿正前方直线最多 2 格；第一格有单位/障碍时不能越过。
-  if (isDragonForm(u)) {
-    for (const o of dragonFrontAttackTargets(u, selected)) {
-      if (!attackTargets.some(([rr, cc]) => rr === o.r && cc === o.c)) attackTargets.push([o.r, o.c]);
-    }
-  }
-  // 天穹射手：普通攻击只能沿同一行/列直线攻击 1–2 格；可越过中间单位/石柱
-  if (u.heroId === "ranger") {
+  // 天穹射手 / 龙骑士龙形态：普通攻击可打相邻或同一行/列 2 格；可越过中间单位/石柱
+  if (u.heroId === "ranger" || isDragonForm(u)) {
     for (const [rr, cc] of cellsWithin(selected.r, selected.c, 2, false)) {
       if (Math.abs(rr - selected.r) + Math.abs(cc - selected.c) !== 2) continue;
       if (rr !== selected.r && cc !== selected.c) continue; // 禁止斜向/折线 2 格
@@ -4545,20 +4505,13 @@ function normalAttack(attacker, target) {
     render();
     return;
   }
-  // 龙骑士·龙形态：只能攻击正前方直线 1–2 格，且不能越过第一格阻挡。
-  if (isDragonForm(attacker) && !dragonCanNormalAttack(attacker, target)) {
-    addLog("龙形态普通攻击只能沿正前方直线攻击 1–2 格，且不能越过第一格阻挡。");
-    clearSelection();
-    render();
-    return;
-  }
-  // 天穹射手：普攻可以打相邻或同一直线 2 格，禁止斜向/折线
-  if (attacker.heroId === "ranger") {
+  // 天穹射手 / 龙骑士龙形态：普攻可以打相邻或同一直线 2 格，禁止斜向/折线
+  if (attacker.heroId === "ranger" || isDragonForm(attacker)) {
     const ap = findPos(attacker), tp = findPos(target);
     if (ap && tp) {
       const d = Math.abs(ap.r - tp.r) + Math.abs(ap.c - tp.c);
       if (d > 2 || (d === 2 && ap.r !== tp.r && ap.c !== tp.c)) {
-        addLog("天穹射手普通攻击只能沿同一行/列直线攻击 1–2 格。");
+        addLog((isDragonForm(attacker) ? "龙形态" : "天穹射手") + "普通攻击只能沿同一行/列直线攻击 1–2 格。");
         clearSelection();
         render();
         return;
@@ -10691,7 +10644,6 @@ function aiEnumerate() {
         const t = unitAt(pos.r + dr, pos.c + dc);
         if (t && !t.sword && t.player !== u.player && !hiddenFrom(t, u.player)) {
           if (isWolfHuman(u) && !wolfHumanCanAttack(u, t)) continue;
-          if (isDragonForm(u) && !dragonCanNormalAttack(u, t)) continue;
           const res = resolveNormalAttack(u, t);
           const dmg = res.damage + (u.ravenBuff ? 1 : 0) + (u.hammerBuff ? 1 : 0);
           const kill = t.hp <= dmg;
@@ -10714,23 +10666,8 @@ function aiEnumerate() {
         }
       }
       }
-      // 龙骑士·龙形态：正前方第 2 格敌人（第一格不能有阻挡）
-      if (isDragonForm(u)) {
-        for (const o of dragonFrontAttackTargets(u, pos)) {
-          if (Math.abs(o.r - pos.r) + Math.abs(o.c - pos.c) !== 2) continue;
-          const t = o.target;
-          if (!t || hiddenFrom(t, u.player)) continue;
-          const res = resolveNormalAttack(u, t);
-          const dmg = res.damage + (u.ravenBuff ? 1 : 0) + (u.hammerBuff ? 1 : 0);
-          const kill = t.hp <= dmg;
-          acts.push({
-            type: "attack", u, pos, target: { r: o.r, c: o.c },
-            score: w.dmgW * dmg + (kill ? w.killW : 0) + (res.flank ? w.flankW : 0) + 7,
-          });
-        }
-      }
-      // 天穹射手：2 格普攻只能沿同一行/列直线
-      if (u.heroId === "ranger") {
+      // 天穹射手 / 龙骑士龙形态：2 格普攻只能沿同一行/列直线
+      if (u.heroId === "ranger" || isDragonForm(u)) {
         for (const [rr, cc] of cellsWithin(pos.r, pos.c, 2, false)) {
           if (Math.abs(rr - pos.r) + Math.abs(cc - pos.c) !== 2) continue;
           if (rr !== pos.r && cc !== pos.c) continue;
@@ -10751,7 +10688,6 @@ function aiEnumerate() {
     const skills = unitSkills(u);
     skills.forEach((s, si) => {
       if (isPassiveSkill(s)) return;
-      if (isWolfking(u) && u.wolfAttackChain && s.type !== "wolfshift") return;
       if (s.type === "wolfshift" && u.wolfAiShiftTurn === turnSerial) return;
       const isSd2 = s.type === "shuidiao" && (u.sdStage || 0) === 1;
       const isChase2 = s.type === "chase" && (u.chaseStage || 0) === 1;
@@ -11490,6 +11426,7 @@ function dragonPendingFor(player) {
   return unitsOf(player).find((u) => isDragonknight(u) && u.dragonPending) || null;
 }
 let dragonChoiceEl = null;
+let dragonChoiceUid = null;
 function ensureDragonChoiceModal() {
   if (dragonChoiceEl) return dragonChoiceEl;
   dragonChoiceEl = document.createElement("div");
@@ -11503,7 +11440,7 @@ function ensureDragonChoiceModal() {
         '<button type="button" class="dragon-choice-btn ice" data-dragon-form="ice"><span class="dragon-choice-icon">❄️</span><b>冰龙</b><em>0.5 格挡 · 每段独立减伤</em><small>蓝白冰霜龙鳞，适合承受压力与持续作战。</small></button>' +
         '<button type="button" class="dragon-choice-btn fire" data-dragon-form="fire"><span class="dragon-choice-icon">🔥</span><b>火龙</b><em>普通攻击 +1</em><small>赤红龙鳞与爆燃拖尾，适合快速击杀。</small></button>' +
       "</div>" +
-      '<div class="dragon-choice-note">选择不消耗行动；完成选择后才能继续本回合行动。</div>' +
+      '<div class="dragon-choice-note">选择不消耗行动，可在自己的回合或对手回合完成。</div>' +
     "</div>";
   document.body.appendChild(dragonChoiceEl);
   dragonChoiceEl.querySelectorAll("[data-dragon-form]").forEach((btn) => {
@@ -11516,24 +11453,32 @@ function hideDragonChoiceModal() {
 }
 function syncDragonChoiceModal() {
   if (phase !== "battle") { hideDragonChoiceModal(); return; }
-  const side = mySide();
-  if (gameMode === "ai" && side === aiPlayer) { hideDragonChoiceModal(); return; }
-  const u = dragonPendingFor(side);
+  let u = null;
+  if (gameMode === "online") {
+    u = dragonPendingFor(mySide());
+  } else {
+    // 本地双人 / AI：只要场上有待选择的龙骑士就弹出，不要求当前是他的回合。
+    u = unitsOf(1).concat(unitsOf(2)).find((x) => isDragonknight(x) && x.dragonPending && !(gameMode === "ai" && x.player === aiPlayer)) || null;
+  }
   if (!u) { hideDragonChoiceModal(); return; }
+  dragonChoiceUid = u.uid;
   ensureDragonChoiceModal();
   dragonChoiceEl.classList.remove("hidden");
 }
 function chooseDragonForm(form) {
   if (form !== "ice" && form !== "fire") return;
-  const side = mySide();
-  const u = dragonPendingFor(side);
+  let u = dragonChoiceUid != null ? findUnitByUid(dragonChoiceUid) : null;
+  if (!u || !u.dragonPending) {
+    if (gameMode === "online") u = dragonPendingFor(mySide());
+    else u = unitsOf(1).concat(unitsOf(2)).find((x) => isDragonknight(x) && x.dragonPending) || null;
+  }
   if (!u) { hideDragonChoiceModal(); return; }
   if (gameMode === "online") {
     onlineForward({ type: "dragonForm", form, uid: u.uid });
     return;
   }
-  undoLocked = true; // 龙形态一经选择，本局不能通过悔棋重新选择
   applyDragonFormLocal(u, form, false);
+  dragonChoiceUid = null;
   hideDragonChoiceModal();
   render();
 }

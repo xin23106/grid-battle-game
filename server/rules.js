@@ -1714,21 +1714,6 @@ const isDragonknightS = (u) => !!(u && u.heroId === "dragonknight");
 const isDragonFormS = (u) => isDragonknightS(u) && (u.dragonForm === "ice" || u.dragonForm === "fire");
 const isDragonIceS = (u) => isDragonknightS(u) && u.dragonForm === "ice";
 const isDragonFireS = (u) => isDragonknightS(u) && u.dragonForm === "fire";
-function dragonCanNormalAttackS(s, u, target) {
-  if (!isDragonFormS(u) || !target || target.player === u.player) return false;
-  const pos = findPos(s, u), tp = findPos(s, target);
-  if (!pos || !tp) return false;
-  const [dr, dc] = faceDirS(u);
-  for (let k = 1; k <= 2; k++) {
-    const rr = pos.r + dr * k, cc = pos.c + dc * k;
-    if (rr !== tp.r || cc !== tp.c) {
-      if (inB(rr, cc) && (s.board[rr][cc] || unitAtS(s, rr, cc))) return false;
-      continue;
-    }
-    return true;
-  }
-  return false;
-}
 function dragonChargePlansS(s, u) {
   const p = findPos(s, u);
   if (!p) return [];
@@ -2721,7 +2706,6 @@ function applyAction(state, player, action) {
     u.dragonForm = form;
     u.dragonAwakened = true;
     u.dragonPending = false;
-    s.undoLocked = true; // 龙形态一经选择，本局不能通过悔棋重新选择
     slog(s, "🐉 " + uname(s, u) + " 完成龙魂觉醒，选择【" + (form === "ice" ? "冰龙" : "火龙") + "】形态");
     return { ok: true, state: s };
   }
@@ -3054,13 +3038,10 @@ function applyAction(state, player, action) {
       return { ok: true, state: s };
     }
     const dragonRange = isDragonFormS(u);
-    if (dragonRange && !dragonCanNormalAttackS(s, u, t)) {
-      return err("龙形态普通攻击只能沿正前方直线攻击 1–2 格，且不能越过第一格阻挡");
-    }
     const atkDist = minDistToTitanS(s, t, from.r, from.c);
     const atkRange = (u.heroId === "ranger" || dragonRange) ? 2 : 1;
     if (atkDist < 1 || atkDist > atkRange) return err(atkRange > 1 ? "只能攻击直线 2 格内的目标" : "只能攻击相邻目标");
-    if (atkDist === 2 && r !== from.r && c !== from.c) return err("普通攻击只能沿同一行/列直线攻击");
+    if (atkDist === 2 && r !== from.r && c !== from.c) return err((dragonRange ? "龙形态" : "天穹射手") + "普通攻击只能沿同一行/列直线攻击");
     const fi = flankInfo(s).get(t.uid);
     const ravenB = u.ravenBuff ? 1 : 0;
     const metalB = u.metalBuff ? 1 : 0;

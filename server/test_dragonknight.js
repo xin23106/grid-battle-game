@@ -100,6 +100,19 @@ assert.strictEqual(DEFS.dragonknight.hp, 7);
   assert.strictEqual(d2.dragonForm, "fire", "生命恢复不能退回人形态");
 }
 
+/* 2b. 龙魂选择可在对手回合完成，且不锁定悔棋 */
+{
+  let s = state();
+  s.currentPlayer = 1;
+  put(s, "berserker", 1, 4, 2);
+  const d = put(s, "dragonknight", 2, 1, 2);
+  d.hp = 3;
+  d.dragonPending = true;
+  s = action(s, 2, { type: "dragonForm", form: "ice", uid: d.uid });
+  assert.strictEqual(s.board[1][2].dragonForm, "ice");
+  assert.strictEqual(s.undoLocked, false, "龙魂觉醒选择不应锁定悔棋");
+}
+
 /* 3. 冰龙每次独立伤害抵消 0.5，不能变负 */
 {
   const s = state();
@@ -123,23 +136,23 @@ assert.strictEqual(DEFS.dragonknight.hp, 7);
   assert.strictEqual(R.normalDamage(s, d, e), 2);
 }
 
-/* 5. 龙形态正前方两格：第一格阻挡时不能越过；第一格空时可打第二格 */
+/* 5. 龙形态普攻范围与天穹射手相同：相邻或同行/列 2 格，可越过中间单位 */
 {
   let s = state();
   const d = put(s, "dragonknight", 1, 4, 2);
   d.dragonForm = "fire";
   d.dragonAwakened = true;
-  const front = put(s, "berserker", 2, 4, 3);
+  put(s, "berserker", 2, 4, 3); // 中间格阻挡单位
   const far = put(s, "mage", 2, 4, 4);
-  const blocked = R.applyAction(s, 1, { type: "attack", from: { r: 4, c: 2 }, to: { r: 4, c: 4 } });
-  assert.strictEqual(blocked.ok, false, "第一格有阻挡不能攻击第二格");
+  s = action(s, 1, { type: "attack", from: { r: 4, c: 2 }, to: { r: 4, c: 4 } });
+  assert.strictEqual(s.board[4][4].hp, 3, "龙形态两格普攻应越过中间单位并造成 2 点伤害");
   s = state();
   const d2 = put(s, "dragonknight", 1, 4, 2);
   d2.dragonForm = "fire";
   d2.dragonAwakened = true;
-  const far2 = put(s, "mage", 2, 4, 4);
-  s = action(s, 1, { type: "attack", from: { r: 4, c: 2 }, to: { r: 4, c: 4 } });
-  assert.strictEqual(at(s, "mage", 2).hp, 3, "火龙两格普攻应造成 2 点伤害");
+  const behind = put(s, "mage", 2, 4, 1);
+  s = action(s, 1, { type: "attack", from: { r: 4, c: 2 }, to: { r: 4, c: 1 } });
+  assert.strictEqual(s.board[4][1].hp, 3, "龙形态可攻击相邻敌人，不需要正前方");
 }
 
 /* 6. 人形态冲阵：最多 3 格，撞敌 1 伤 / 眩晕 / 护盾 2 回合；独立次数 */
