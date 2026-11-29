@@ -141,7 +141,7 @@ assert.strictEqual(DEFS.wolfking.hp, 5);
   const w = s.board[3][3];
   assert.strictEqual(s.board[2][2].hp, 5);
   assert.strictEqual(s.board[4][4].hp, 4);
-  assert.strictEqual(s.board[2][4].hp, 6);
+  assert.strictEqual(s.board[2][4].hp, 7);
   assert.strictEqual(w.usesArr[2], 0);
   assert.strictEqual(s.turnActionsLeft, 1, "满月不消耗行动");
   s = action(s, 1, { type: "skill", from: { r: 3, c: 3 }, idx: 0 });

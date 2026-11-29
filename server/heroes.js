@@ -10,7 +10,7 @@ module.exports = [
   { id: "mage", name: "元素法师", hp: 5, sfx: "magic",
     passive: { name: "归一" },
     skill: { name: "五元", type: "fiveelements", uses: 2, free: true, oncePerTurn: true } },
-  { id: "knight", name: "骑士", hp: 6, sfx: "sword",
+  { id: "knight", name: "骑士", hp: 7, sfx: "sword",
     skill: { name: "横扫", type: "damage_adjacent_all", range: 1, damage: 1, uses: 3, free: true } },
   { id: "ranger", name: "天穹射手", hp: 5, sfx: "ranged",
     skill: { name: "穿云箭", type: "skyarrow", damage: 2, uses: 2 },
@@ -73,7 +73,7 @@ module.exports = [
   { id: "xiangyu", name: "西楚霸王", hp: 6, sfx: "heavy",
     passive: { name: "鬼雄" },
     skill: { name: "鬼雄", type: "passive", uses: 0 } },
-  { id: "tiandao", name: "天道超", hp: 6, sfx: "magic",
+  { id: "tiandao", name: "天道超", hp: 7, sfx: "magic",
     skill: { name: "神罗天征", type: "shenluo", damage: 1, uses: 2 },
     extraSkills: [
       { name: "万象天引", type: "wxt", damage: 1, uses: 1 },
