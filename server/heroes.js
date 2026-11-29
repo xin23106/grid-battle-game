@@ -31,6 +31,11 @@ module.exports = [
       { name: "猎人心流", type: "wolfhunter", uses: 1, free: true },
       { name: "满月", type: "wolffullmoon", uses: 1, free: true },
     ] },
+  { id: "dragonknight", name: "龙骑士", hp: 7, sfx: "sword",
+    skill: { name: "龙魂觉醒", type: "passive", uses: null, free: true },
+    extraSkills: [
+      { name: "冲阵", type: "dragoncharge", uses: 1, free: false },
+    ] },
   { id: "cleric", name: "牧师", hp: 5, sfx: "holy",
     skill: { name: "圣光", type: "heal", range: "thunder", heal: 2, uses: 2, free: true, oncePerTurn: true },
     extraSkills: [

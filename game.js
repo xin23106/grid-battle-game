@@ -635,6 +635,161 @@ function tickElementFields(player) {
   }
 }
 
+/* ---------------- 龙骑士·觉醒 / 直线龙息普攻 / 两种冲阵 ---------------- */
+function isDragonknight(u) {
+  return !!(u && u.heroId === "dragonknight");
+}
+function isDragonForm(u) {
+  return isDragonknight(u) && (u.dragonForm === "ice" || u.dragonForm === "fire");
+}
+function isDragonIce(u) {
+  return isDragonknight(u) && u.dragonForm === "ice";
+}
+function isDragonFire(u) {
+  return isDragonknight(u) && u.dragonForm === "fire";
+}
+function dragonFrontAttackTargets(u, pos) {
+  const out = [];
+  if (!isDragonForm(u) || !pos) return out;
+  const [dr, dc] = faceDir(u);
+  for (let k = 1; k <= 2; k++) {
+    const rr = pos.r + dr * k, cc = pos.c + dc * k;
+    if (!inBounds(rr, cc)) break;
+    const raw = board[rr][cc];
+    const t = unitAt(rr, cc);
+    if (t && t !== u && !t.sword && t.player !== u.player) {
+      out.push({ r: rr, c: cc, target: t });
+      break; // 第一格有敌人时不能越过它攻击第二格
+    }
+    if (raw) break; // 友军 / 石柱 / 锤子 / 剑 / 泰坦占位都会阻挡直线
+  }
+  return out;
+}
+function dragonCanNormalAttack(u, target) {
+  if (!isDragonForm(u) || !target || target.player === u.player) return false;
+  const pos = findPos(u);
+  const tp = findPos(target);
+  if (!pos || !tp) return false;
+  const [dr, dc] = faceDir(u);
+  for (let k = 1; k <= 2; k++) {
+    const rr = pos.r + dr * k, cc = pos.c + dc * k;
+    if (rr !== tp.r || cc !== tp.c) {
+      if (inBounds(rr, cc) && (board[rr][cc] || unitAt(rr, cc))) return false;
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+/* 人形态冲阵：撞到第一个英雄/障碍前停止；友军与障碍均阻挡。 */
+function dragonChargePlans(u) {
+  const p = findPos(u);
+  if (!p) return [];
+  const out = [];
+  for (const [dr, dc] of DIRS) {
+    let dest = { r: p.r, c: p.c }, hit = null;
+    const path = [];
+    for (let k = 1; k <= 3; k++) {
+      const nr = p.r + dr * k, nc = p.c + dc * k;
+      if (!inBounds(nr, nc)) break;
+      const raw = board[nr][nc];
+      const t = unitAt(nr, nc);
+      if (t && t !== u) {
+        if (t.player !== u.player) hit = { unit: t, r: nr, c: nc };
+        break;
+      }
+      if (raw) break;
+      dest = { r: nr, c: nc };
+      path.push([nr, nc]);
+    }
+    if (hit || dest.r !== p.r || dest.c !== p.c) {
+      out.push({ dir: [dr, dc], path, dest, hit, target: hit ? { r: hit.r, c: hit.c } : { r: dest.r, c: dest.c } });
+    }
+  }
+  return out;
+}
+/* 龙形态冲阵：穿越一切；落点为 3 格内最远的合法空格。 */
+function dragonBreachPlans(u) {
+  const p = findPos(u);
+  if (!p) return [];
+  const out = [];
+  for (const [dr, dc] of DIRS) {
+    let landing = { r: p.r, c: p.c };
+    let landingIdx = 0;
+    const fullPath = [[p.r, p.c]];
+    for (let k = 1; k <= 3; k++) {
+      const nr = p.r + dr * k, nc = p.c + dc * k;
+      if (!inBounds(nr, nc)) break;
+      fullPath.push([nr, nc]);
+      if (!board[nr][nc]) {
+        landing = { r: nr, c: nc };
+        landingIdx = fullPath.length - 1;
+      }
+    }
+    if (landing.r === p.r && landing.c === p.c) continue;
+    const path = fullPath.slice(0, landingIdx + 1);
+    out.push({ dir: [dr, dc], path, dest: landing, hit: null, target: { r: landing.r, c: landing.c } });
+  }
+  return out;
+}
+function dragonBreachCells(from, to) {
+  if (!from || !to) return [];
+  const dr = Math.sign(to.r - from.r), dc = Math.sign(to.c - from.c);
+  if (dr && dc) return [];
+  const path = [];
+  const steps = Math.abs(to.r - from.r) + Math.abs(to.c - from.c);
+  for (let k = 0; k <= steps; k++) path.push([from.r + dr * k, from.c + dc * k]);
+  const pdr = dr !== 0 ? 0 : 1, pdc = dr !== 0 ? 1 : 0;
+  const cells = [];
+  for (const [r, c] of path) {
+    for (let o = -1; o <= 1; o++) {
+      const rr = r + pdr * o, cc = c + pdc * o;
+      if (inBounds(rr, cc)) cells.push([rr, cc]);
+    }
+  }
+  return cells;
+}
+
+function applyDragonFormLocal(u, form, silent) {
+  if (!u || !["ice", "fire"].includes(form)) return false;
+  u.dragonForm = form;
+  u.dragonAwakened = true;
+  u.dragonPending = false;
+  if (!silent) {
+    addLog("🐉 " + label(u) + " 觉醒为" + (form === "ice" ? "【冰龙】" : "【火龙】") + "形态。");
+    const p = findPos(u);
+    if (p && window.BFX) {
+      try { window.BFX.cast({ type: "dragonAwaken", heroId: "dragonknight", caster: p, form }); } catch (e) { /* ignore */ }
+    }
+    if (window.SFX) window.SFX.play("buffUp", { hero: "dragonknight" });
+  }
+  return true;
+}
+function chooseDragonFormAI(u) {
+  if (!u || !u.dragonPending) return false;
+  const foes = unitsOf(u.player === 1 ? 2 : 1).filter((v) => v && !v.sword);
+  const p = findPos(u);
+  let adjacent = 0, canBurnKill = 0;
+  for (const v of foes) {
+    const vp = findPos(v);
+    if (!p || !vp) continue;
+    const d = Math.abs(vp.r - p.r) + Math.abs(vp.c - p.c);
+    if (d <= 1) adjacent++;
+    if (v.hp <= 2 && d <= 3) canBurnKill++;
+  }
+  // 生存压力大时优先冰龙；能快速击杀或局面安全时选火龙。
+  const form = (u.hp <= 2 || adjacent >= 2) && !(canBurnKill >= 2 && u.hp >= 3) ? "ice" : "fire";
+  return applyDragonFormLocal(u, form, false);
+}
+function checkDragonAwakening(u) {
+  if (!isDragonknight(u) || u.dragonAwakened || u.dragonPending || u.dragonForm !== "human") return false;
+  if (!(u.hp > 0) || u.hp > 3) return false;
+  u.dragonPending = true;
+  addLog("🐉 " + label(u) + " 生命降至 3 点，龙魂觉醒！请选择冰龙或火龙形态。");
+  if (gameMode === "ai" && u.player === aiPlayer) chooseDragonFormAI(u);
+  return true;
+}
+
 /* ---------------- 满月狼王·双形态 / 穿越普攻 / 两段冲刺 ---------------- */
 function isWolfking(u) {
   return !!(u && u.heroId === "wolfking");
@@ -979,6 +1134,10 @@ function skillUsesLeft(u, idx) {
   const skills = unitSkills(u);
   const s = skills[idx];
   if (!s) return 0;
+  if (s.type === "dragoncharge" && isDragonknight(u)) {
+    const v = isDragonForm(u) ? u.dragonDragonUses : u.dragonHumanUses;
+    return v == null ? 1 : v;
+  }
   if (s.uses == null) return Infinity;
   if (u && u.copiedSkill && idx === skills.length - 1) {
     return u.copiedUses != null ? u.copiedUses : s.uses;
@@ -991,6 +1150,12 @@ function skillUsedThisTurn(u, idx) {
 }
 function setSkillUsesLeft(u, idx, v) {
   const skills = unitSkills(u);
+  const sk0 = skills[idx];
+  if (sk0 && sk0.type === "dragoncharge" && isDragonknight(u)) {
+    if (isDragonForm(u)) u.dragonDragonUses = v;
+    else u.dragonHumanUses = v;
+    return;
+  }
   if (u && u.copiedSkill && idx === skills.length - 1) {
     u.copiedUses = v;
     return;
@@ -1367,7 +1532,7 @@ function isDisabled(u) {
   return isGrabbed(u) || isStunned(u) || isTimeStopped(u) || isWaterGuarded(u);
 }
 /* 定身：不能移动 / 主动位移，但仍可普通攻击与非位移技能 */
-const SELF_MOVE_SKILLS = ["dash", "blink", "ziwei", "tianwei", "shuidiao", "duanlang", "thunder", "mistdash", "stealth", "thunderblade", "susano_dash", "push", "crosstep", "riftslash", "voidstep"];
+const SELF_MOVE_SKILLS = ["dash", "blink", "ziwei", "tianwei", "shuidiao", "duanlang", "thunder", "mistdash", "stealth", "thunderblade", "susano_dash", "push", "crosstep", "riftslash", "voidstep", "dragoncharge"];
 function isSelfMoveSkill(u, s) {
   if (!s) return false;
   if (SELF_MOVE_SKILLS.indexOf(s.type) >= 0) return true;
@@ -1568,6 +1733,7 @@ function holyDomainAt(u) {
   return holyDomains.find((d) => d.owner === u.player && d.cells.some(([r, c]) => cells.some(([ur, uc]) => ur === r && uc === c))) || null;
 }
 function unitBlockSource(u) {
+  if (isDragonIce(u)) return "冰龙·霜鳞";
   if (berserkerBlock(u)) return "狂化";
   if (holyDomainAt(u)) return "神圣加护";
   return "";
@@ -1999,6 +2165,7 @@ function resolveNormalAttack(attacker, target) {
   const assassin = d.flanked && assassinInFlank(attacker, target) ? 1 : 0;
   const guixiong = isGuixiongActive(attacker) ? 1 : 0;
   const berserker = berserkerNormalBonus(attacker);
+  const dragon = isDragonFire(attacker) ? 1 : 0;
   return {
     base: d.base,
     protected: d.protected,
@@ -2008,7 +2175,8 @@ function resolveNormalAttack(attacker, target) {
     assassin,
     guixiong,
     berserker,
-    damage: BASE_ATTACK + d.bonus + assassin + guixiong + berserker,
+    dragon,
+    damage: BASE_ATTACK + d.bonus + assassin + guixiong + berserker + dragon,
   };
 }
 
@@ -2270,6 +2438,11 @@ function handlePlacement(r, c) {
     timeStop: null,             // 时间行者：时间停止 { turns, sourceUid, ... }
     timeStopPending: [],        // 时停结束时才结算的延迟效果
     skillTurnUsed: {},          // 本回合已使用的 oncePerTurn 技能索引
+    dragonForm: "human",        // 龙骑士：human / ice / fire
+    dragonPending: false,       // 龙骑士：已觉醒，等待玩家选择冰/火
+    dragonAwakened: false,      // 龙骑士：是否已选择龙形态
+    dragonHumanUses: 1,         // 人形态冲阵独立次数
+    dragonDragonUses: 1,        // 龙形态龙之冲阵独立次数
     facing: currentPlayer === 1 ? [0, 1] : [0, -1], // 鹰佐等：当前朝向 [dr,dc]
     rbStage: 0,                 // 鹰佐·雷鸣刀：0=未开始 / 1=第二段待执行 / 2=第三段待执行
     rbBlade: null,              // 鹰佐·雷鸣刀：雷刀位置 { r, c }（不占格）
@@ -2363,6 +2536,7 @@ function beginTurn() {
       u.wolfKillRefresh = false;
       u.wolfActionsLeft = u.wolfForm === "wolf" ? 2 : 0;
     }
+    if (isDragonknight(u)) checkDragonAwakening(u);
     const skills = unitSkills(u);
     skills.forEach((s, i) => {
       if (s && s.perTurn) setSkillUsesLeft(u, i, s.perTurn);
@@ -2486,6 +2660,11 @@ function endTurnOnce() {
 /* 统一结束回合：结束当前玩家回合；若接手的一方没有任何合法行动（全被冰封 / 被抓取等），
  * 自动继续推进（带上限防止双方连续无行动时死循环）。联机由服务端权威处理，客户端只在单机 / AI 执行。 */
 function endTurn() {
+  if (dragonPendingFor(currentPlayer)) {
+    addLog("请先选择龙魂觉醒形态（冰龙 / 火龙）。");
+    render();
+    return;
+  }
   pushHistory();
   endTurnOnce();
   settleStuckTurns();
@@ -2754,10 +2933,17 @@ function computeTargets() {
       // 石柱：阻挡移动，也不能被普通攻击
     } else if (isTitanPart(raw)) {
       // 泰坦占位：可攻击敌方泰坦（解析到 2×2 锚点），但仍阻挡进入
-      if (t && t !== u && t.player !== u.player) attackTargets.push([nr, nc]);
+      if (t && t !== u && t.player !== u.player && (!isDragonForm(u) || dragonCanNormalAttack(u, t))) attackTargets.push([nr, nc]);
     } else if (t && t !== u && t.player !== u.player) {
       if (isWolfHuman(u) && !wolfHumanCanAttack(u, t)) continue;
+      if (isDragonForm(u) && !dragonCanNormalAttack(u, t)) continue;
       attackTargets.push([nr, nc]);
+    }
+  }
+  // 龙骑士·龙形态：普通攻击沿正前方直线最多 2 格；第一格有单位/障碍时不能越过。
+  if (isDragonForm(u)) {
+    for (const o of dragonFrontAttackTargets(u, selected)) {
+      if (!attackTargets.some(([rr, cc]) => rr === o.r && cc === o.c)) attackTargets.push([o.r, o.c]);
     }
   }
   // 天穹射手：普通攻击只能沿同一行/列直线攻击 1–2 格；可越过中间单位/石柱
@@ -2966,11 +3152,13 @@ function reviveAllyFromGrave(rec, tr, tc, hp) {
         lockUsed: !!rec.lockUsed, guixiongUsed: !!rec.guixiongUsed, sdStage: 0, dragonMoves: 0, empowerTurns: 0,
         chaseStage: 0, chaseMark: 0, wxtStage: 0, stealth: null, ravenBuff: false, ravenDouble: false, ravenDoubleUsed: false,
         metalBuff: false, metalTide: 0, meditate: null, facing: rec.player === 1 ? [0, 1] : [0, -1], rbStage: 0, rbBlade: null,
-        rbDir: null, crowForm: null, copiedSkill: null, copiedUses: 0, copiedFrom: null };
+        rbDir: null, crowForm: null, copiedSkill: null, copiedUses: 0, copiedFrom: null,
+        dragonForm: "human", dragonPending: false, dragonAwakened: false, dragonHumanUses: 1, dragonDragonUses: 1 };
   if (!revived.statuses) revived.statuses = {};
   revived.rbStage = 0; revived.rbBlade = null; revived.rbDir = null; revived.crowForm = null;
   removeCrossesForDead(rec.deadUid || (rec.snapshot && rec.snapshot.uid));
   board[tr][tc] = revived;
+  if (revived.hp > 0) checkDragonAwakening(revived);
   graveyard = graveyard.filter((g) => g !== rec);
   addLog("💜 亡语：" + label(revived) + " 在 (" + (tr + 1) + "," + (tc + 1) + ") 复活（" + revived.hp + " 点生命）。");
   if (window.BFX) window.BFX.cast({ type: "soulRevive", heroId: "undead", caster: { r: tr, c: tc } });
@@ -3093,6 +3281,17 @@ function computeSkillTargets() {
         if (!(v.soulDebt > 0) || hiddenFrom(v, u.player)) continue;
         const p = findPos(v);
         if (p) skillTargets.push([p.r, p.c]);
+      }
+      break;
+    }
+
+    case "dragoncharge": {
+      const plans = isDragonForm(u) ? dragonBreachPlans(u) : dragonChargePlans(u);
+      for (const plan of plans) {
+        if (!skillTargets.some(([rr, cc]) => rr === plan.target.r && cc === plan.target.c)) {
+          skillTargets.push([plan.target.r, plan.target.c]);
+        }
+        dashOptions.push({ kind: "dragoncharge", form: u.dragonForm, dir: plan.dir, path: plan.path, dest: plan.dest, hit: plan.hit || null, target: plan.target });
       }
       break;
     }
@@ -3700,6 +3899,12 @@ function moveHero(r, c) {
   }
   const { r: fr, c: fc } = selected;
   const u = board[fr][fc];
+  if (u && dragonPendingFor(u.player)) {
+    addLog("请先选择龙魂觉醒形态（冰龙 / 火龙）。");
+    clearSelection();
+    render();
+    return;
+  }
   if (isWolfking(u) && u.wolfAttackChain) {
     addLog("猎人心流：本回合只能继续普通攻击或转换形态，不能移动或使用其他技能。");
     clearSelection();
@@ -3784,6 +3989,7 @@ function moveHero(r, c) {
   pickupHammerAt(u, [[r, c]]);
   board[r][c] = u;
   board[fr][fc] = null;
+  setFace(u, Math.sign(r - fr), Math.sign(c - fc));
   if (picked) {
     addLog("⚔ " + label(u) + " 回收了一把剑（携带 " + u.swords + " 把）。");
     if (window.SFX) window.SFX.play("swordPickup", { hero: "asura" });
@@ -3924,6 +4130,7 @@ function payHpCost(u, amount, reason) {
     handleUnitDeath(u, null, p);
     return false;
   }
+  checkDragonAwakening(u);
   return true;
 }
 
@@ -4142,6 +4349,7 @@ function applyDamage(target, amount, kind, source, opts) {
   }
   const hpBeforeSoul = target.hp;
   if (dmg > 0) target.hp -= dmg;
+  if (target.hp > 0) checkDragonAwakening(target);
   // 灵魂烙印：把本次实际损失的生命记录为灵魂债务（最多 3 点）。
   if (dmg > 0 && target.statuses && target.statuses.soulMark && target.statuses.soulMark.turns > 0) {
     const actualLoss = Math.max(0, Math.min(dmg, hpBeforeSoul));
@@ -4258,6 +4466,11 @@ function titanNormalAttack(attacker, target) {
 }
 
 function normalAttack(attacker, target) {
+  if (attacker && dragonPendingFor(attacker.player)) {
+    addLog("请先选择龙魂觉醒形态（冰龙 / 火龙）。");
+    render();
+    return;
+  }
   if (gameMode === "online") {
     const a = attacker ? findPos(attacker) : null;
     const t = target ? findPos(target) : null;
@@ -4289,6 +4502,13 @@ function normalAttack(attacker, target) {
   }
   if (isCrowForm(attacker)) {
     addLog(label(attacker) + " 处于【鸦天狗】形态，无法普通攻击。");
+    clearSelection();
+    render();
+    return;
+  }
+  // 龙骑士·龙形态：只能攻击正前方直线 1–2 格，且不能越过第一格阻挡。
+  if (isDragonForm(attacker) && !dragonCanNormalAttack(attacker, target)) {
+    addLog("龙形态普通攻击只能沿正前方直线攻击 1–2 格，且不能越过第一格阻挡。");
     clearSelection();
     render();
     return;
@@ -5219,6 +5439,11 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
   const { r, c } = selected;
   const a = board[r][c];
   if (!a) { clearSelection(); render(); return; }
+  if (dragonPendingFor(a.player)) {
+    addLog("请先选择龙魂觉醒形态（冰龙 / 火龙）。");
+    render();
+    return;
+  }
   const s = activeSkillOf(a);
   if (!s) { clearSelection(); render(); return; }
   if (isWolfking(a) && a.wolfAttackChain && s.type !== "wolfshift") {
@@ -5704,6 +5929,52 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
       break;
     }
 
+    case "dragoncharge": {
+      const start = findPos(a);
+      if (!start) { addLog("龙骑士不在棋盘上。"); render(); return; }
+      if (isDragonForm(a)) {
+        const plan = dragonBreachPlans(a).find((p) => p.target.r === tr && p.target.c === tc);
+        if (!plan) { addLog("龙之冲阵：该方向没有合法落点。"); render(); return; }
+        setFace(a, plan.dir[0], plan.dir[1]);
+        board[start.r][start.c] = null;
+        board[plan.dest.r][plan.dest.c] = a;
+        const cells = dragonBreachCells(start, plan.dest);
+        const seen = new Set();
+        let hit = 0;
+        for (const [rr, cc] of cells) {
+          const t = unitAt(rr, cc);
+          if (!t || t.player === a.player || seen.has(t.uid)) continue;
+          seen.add(t.uid);
+          applyDamage(t, 2, "skill", a);
+          hit++;
+        }
+        addLog("🐉 " + label(a) + " 发动【龙之冲阵】，路径范围命中 " + hit + " 名敌人，各造成 2 点伤害。");
+        if (window.BFX) {
+          try { window.BFX.cast({ type: "dragonBreach", heroId: "dragonknight", form: a.dragonForm, caster: start, target: plan.dest, path: plan.path, cells }); } catch (e) { /* ignore */ }
+        }
+        if (window.SFX) window.SFX.play("dragonBreath", { hero: "dragonknight" });
+      } else {
+        const plan = dragonChargePlans(a).find((p) => p.target.r === tr && p.target.c === tc);
+        if (!plan) { addLog("冲阵：该方向没有合法落点。"); render(); return; }
+        setFace(a, plan.dir[0], plan.dir[1]);
+        if (plan.hit) {
+          applyDamage(plan.hit.unit, 1, "skill", a);
+          if (findPos(plan.hit.unit)) {
+            const st = applyNegativeStatus(plan.hit.unit, "stun", { damage: 0, turns: 1, label: "冲阵眩晕" });
+            if (st.applied) addLog("💫 " + label(plan.hit.unit) + " 被冲阵眩晕 1 回合。");
+          }
+          addLog("🐉 " + label(a) + " 冲阵撞到 " + label(plan.hit.unit) + "，造成 1 点伤害。");
+        }
+        board[start.r][start.c] = null;
+        board[plan.dest.r][plan.dest.c] = a;
+        addTimedShield(a, 1, 2, "冲阵护盾");
+        if (window.BFX) {
+          try { window.BFX.cast({ type: "dragonCharge", heroId: "dragonknight", caster: start, target: plan.target, path: plan.path, hit: !!plan.hit }); } catch (e) { /* ignore */ }
+        }
+      }
+      break;
+    }
+
     case "wolfhunter": {
       if (a.wolfForm !== "wolf") {
         addLog("猎人心流（人形态）是被动技能，无需释放。");
@@ -5787,6 +6058,7 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
       const actual = Math.min(debt, Math.max(0, target.hp));
       target.soulDebt = 0;
       target.hp = Math.max(0, target.hp - debt);
+      if (target.hp > 0) checkDragonAwakening(target);
       addLog("⛓ 灵魂清算：" + label(a) + " 对 " + label(target) + " 造成 " + actual + " 点真实伤害，灵魂债务归零。");
       if (actual > 0) {
         const before = a.hp;
@@ -7459,6 +7731,11 @@ function activateSkill(idx) {
   if (phase !== "battle" || !selected) return;
   const u = board[selected.r][selected.c];
   if (!u || u.player !== currentPlayer) return;
+  if (dragonPendingFor(u.player)) {
+    addLog("请先选择龙魂觉醒形态（冰龙 / 火龙）。");
+    render();
+    return;
+  }
   const skills = unitSkills(u);
   const s = skills[idx] || skills[0];
   if (!s) return;
@@ -7872,6 +8149,7 @@ function useTalismanEffect(id, tr, tc, choiceId) {
         copiedSkill: rec.copiedSkill ? JSON.parse(JSON.stringify(rec.copiedSkill)) : null,
         copiedUses: rec.copiedUses != null ? rec.copiedUses : 0,
         copiedFrom: rec.copiedFrom ? JSON.parse(JSON.stringify(rec.copiedFrom)) : null,
+        dragonForm: "human", dragonPending: false, dragonAwakened: false, dragonHumanUses: 1, dragonDragonUses: 1,
       };
       if (!revived.statuses) revived.statuses = {};
       // 鹰佐：阵亡时连招与雷刀已清空；复活后不恢复未完成连招
@@ -7880,6 +8158,7 @@ function useTalismanEffect(id, tr, tc, choiceId) {
       revived.rbDir = null;
       revived.crowForm = null;
       board[tr][tc] = revived;
+      if (revived.hp > 0) checkDragonAwakening(revived);
       graveyard = graveyard.filter((g) => g !== rec);
       if (window.SFX) window.SFX.play("revive", { hero: def.id });
       if (window.BFX) window.BFX.revive({ r: tr, c: tc });
@@ -8151,7 +8430,7 @@ function buildUnit(u) {
   el.className = "unit p" + u.player;
   el.dataset.uid = u.uid;
   el.dataset.hero = u.heroId;
-  if (window.HeroVisuals) window.HeroVisuals.applyVars(el, u.heroId, u.wolfForm);
+  if (window.HeroVisuals) window.HeroVisuals.applyVars(el, u.heroId, u.wolfForm || u.dragonForm);
   el.title =
     def.name +
     " · 生命 " +
@@ -8173,7 +8452,7 @@ function buildUnit(u) {
 
   // 角色主体 + 专属光环 / 环绕粒子（装饰层不接收点击）
   if (window.HeroVisuals) {
-    el.insertAdjacentHTML("afterbegin", window.HeroVisuals.visualHTML(u.heroId, "", u.wolfForm));
+    el.insertAdjacentHTML("afterbegin", window.HeroVisuals.visualHTML(u.heroId, "", u.wolfForm || u.dragonForm));
   } else {
     const icon = document.createElement("div");
     icon.className = "unit-icon";
@@ -8720,6 +8999,7 @@ function render() {
         if (u.statuses && u.statuses.soulMark && u.statuses.soulMark.turns > 0) cell.classList.add("soul-marked");
         if (u.soulDebt > 0) cell.classList.add("soul-debt");
         if (isWolfking(u)) cell.classList.add(u.wolfForm === "wolf" ? "wolf-form" : "wolf-human-form");
+        if (isDragonknight(u)) cell.classList.add(u.dragonForm === "ice" ? "dragon-ice" : u.dragonForm === "fire" ? "dragon-fire" : "dragon-human");
         if (u.chaseMark) cell.classList.add("chase-marked");
         if (isStealthed(u)) cell.classList.add("stealth-unit");
         if (u.ravenBuff) cell.classList.add("raven-buffed");
@@ -8834,6 +9114,13 @@ function render() {
           b.textContent = u.wolfForm === "wolf" ? "🐺" : "🌙";
           cell.appendChild(b);
         }
+        if (isDragonknight(u)) {
+          const b = document.createElement("span");
+          b.className = "dragon-form-glyph";
+          b.title = u.dragonPending ? "龙魂待选择" : u.dragonForm === "ice" ? "冰龙形态" : u.dragonForm === "fire" ? "火龙形态" : "人形态";
+          b.textContent = u.dragonPending ? "🐉" : u.dragonForm === "ice" ? "❄️" : u.dragonForm === "fire" ? "🔥" : "🐉";
+          cell.appendChild(b);
+        }
       }
 
       // 目标高亮覆盖层（盖在单位之上，保证可见）
@@ -8892,6 +9179,7 @@ function render() {
   applyGhostedState();
   flushUnitFxQueue();
   document.body.classList.toggle("reduce-visuals", visualReduce());
+  syncDragonChoiceModal();
 }
 
 function updateRoster() {
@@ -9090,6 +9378,10 @@ function updateHeroCard() {
     if (u.wolfForm === "human" && u.wolfHumanTargets?.length) chips.push('<span class="chip">本回合已穿越：' + u.wolfHumanTargets.length + ' 名敌人</span>');
     if (u.wolfForm === "wolf") chips.push('<span class="chip">狼形态行动次数：' + (u.wolfActionsLeft || 0) + '</span>');
   }
+  if (isDragonknight(u)) {
+    chips.push('<span class="chip">🐉 ' + (u.dragonPending ? "龙魂待选择" : u.dragonForm === "ice" ? "冰龙形态" : u.dragonForm === "fire" ? "火龙形态" : "人形态") + '</span>');
+    if (isDragonForm(u)) chips.push('<span class="chip">龙形态普攻：正前方直线 2 格</span>');
+  }
   if (u.heroId === "mage" && u.elementsUsed && u.elementsUsed.length) chips.push('<span class="chip">五元已用：' + u.elementsUsed.map((k) => ELEMENTS[k] ? ELEMENTS[k].name : k).join(" / ") + '</span>');
   if (u.heroId === "hillking") {
     const hm = findHammer(u.player);
@@ -9136,10 +9428,10 @@ function updateHeroCard() {
       '<div class="hc-skill-name">【' + p.name + '】 <span class="hc-cd ready">被动</span></div>' +
       '<div class="hc-skill-desc">' + p.desc + "</div>" +
     "</div>").join("");
-  if (window.HeroVisuals) window.HeroVisuals.applyVars(heroCardEl, u.heroId, u.wolfForm);
+  if (window.HeroVisuals) window.HeroVisuals.applyVars(heroCardEl, u.heroId, u.wolfForm || u.dragonForm);
   heroCardEl.innerHTML =
     '<div class="hc-head">' +
-      '<span class="hc-icon">' + (window.HeroVisuals ? window.HeroVisuals.portraitHTML(def.id, "hc-portrait") : def.icon) + "</span>" +
+      '<span class="hc-icon">' + (window.HeroVisuals ? window.HeroVisuals.portraitHTML(def.id, "hc-portrait", u.wolfForm || u.dragonForm) : def.icon) + "</span>" +
       '<div class="hc-title">' +
         '<div class="hc-name">' + def.name + "</div>" +
         '<div class="hc-tag">' + def.tag + "</div>" +
@@ -9173,7 +9465,17 @@ function updateSkillBar() {
     let label = "【" + s.name + "】" + (isCopied ? "·窃取" : "");
     let disabled = false;
     if (isCopied) b.title = "复制自 " + ((u.copiedFrom && u.copiedFrom.name) || "敌方") + "；使用次数独立计算";
-    if (isWolfking(u) && s.type === "wolfshift") {
+    if (isDragonknight(u) && s.type === "passive") {
+      disabled = true;
+      label = "被动：龙魂觉醒 · " + (u.dragonPending ? "等待选择冰/火" : isDragonForm(u) ? (u.dragonForm === "ice" ? "冰龙" : "火龙") : "未觉醒");
+    } else if (isDragonknight(u) && s.type === "dragoncharge") {
+      label += u.dragonPending ? " · 请先选择龙魂形态" : (isDragonForm(u) ? (u.dragonForm === "ice" ? "·冰龙·龙之冲阵" : "·火龙·龙之冲阵") : "·人形态");
+      if (u.dragonPending) disabled = true;
+      else if (skillBlockedByStatus(u)) { disabled = true; label += " 被【" + (actionBlockReason(u) || "控制") + "】"; }
+      else if (turnActionUsed && !skillFreeFor(u, s)) { disabled = true; label += " 本回合已行动"; }
+      else if (skillUsesLeft(u, i) !== Infinity && skillUsesLeft(u, i) <= 0) { disabled = true; label += " 已用尽"; }
+      else label += "（剩 " + skillUsesLeft(u, i) + "）";
+    } else if (isWolfking(u) && s.type === "wolfshift") {
       label += "（" + (u.wolfForm === "wolf" ? "狼→人" : "人→狼") + "）";
     } else if (isWolfking(u) && s.type === "wolfhunter" && u.wolfForm !== "wolf") {
       disabled = true;
@@ -9295,8 +9597,12 @@ function renderDetailCard() {
   const def = heroDef(u.heroId);
   const s = def.skill;
   detailCardEl.classList.remove("hidden");
-  dcIconEl.textContent = isWolfking(u) ? (u.wolfForm === "wolf" ? "🐺" : "🌙") : def.icon;
-  dcNameEl.textContent = def.name + (isWolfking(u) ? (u.wolfForm === "wolf" ? "·狼形态" : "·人形态") : "") + "（玩家" + u.player + "）";
+  dcIconEl.textContent = isWolfking(u) ? (u.wolfForm === "wolf" ? "🐺" : "🌙")
+    : isDragonknight(u) ? (u.dragonForm === "ice" ? "❄️" : u.dragonForm === "fire" ? "🔥" : "🐉") : def.icon;
+  dcNameEl.textContent = def.name +
+    (isWolfking(u) ? (u.wolfForm === "wolf" ? "·狼形态" : "·人形态") : "") +
+    (isDragonknight(u) ? (u.dragonPending ? "·龙魂待选择" : u.dragonForm === "ice" ? "·冰龙" : u.dragonForm === "fire" ? "·火龙" : "·人形态") : "") +
+    "（玩家" + u.player + "）";
   dcHpEl.textContent = "生命 " + u.hp + "/" + u.maxHp + (u.shield ? " · 护盾 " + u.shield : "") +
     (u.heroId === "asura" ? " · 携带剑 " + (u.swords || 0) : "");
   let html = "";
@@ -9352,6 +9658,13 @@ function renderDetailCard() {
   if (u.waterGuard) st.push("水之庇护：无敌且无法行动，下回合开始时结束并造成九宫格 1 点反击");
   if (u.statuses && u.statuses.soulMark && u.statuses.soulMark.turns > 0) st.push("灵魂烙印：攻击 -0.5，剩余 " + u.statuses.soulMark.turns + " 回合；受到实际伤害会转化为灵魂债务");
   if (u.soulDebt > 0) st.push("灵魂债务：当前 " + u.soulDebt + " / 3，等待术士清算");
+  if (isDragonknight(u)) {
+    st.push("龙骑士形态：" + (u.dragonPending ? "龙魂待选择" : u.dragonForm === "ice" ? "冰龙" : u.dragonForm === "fire" ? "火龙" : "人形态"));
+    st.push("人形态冲阵剩余 " + (u.dragonHumanUses != null ? u.dragonHumanUses : 1) + " 次；龙形态龙之冲阵剩余 " + (u.dragonDragonUses != null ? u.dragonDragonUses : 1) + " 次。");
+    if (u.dragonForm === "ice") st.push("冰龙：每次独立伤害事件格挡 0.5。");
+    if (u.dragonForm === "fire") st.push("火龙：普通攻击伤害 +1。");
+    if (isDragonForm(u)) st.push("龙形态普通攻击范围为自身正前方直线 2 格。");
+  }
   if (isWolfking(u)) {
     st.push("满月狼王形态：" + (u.wolfForm === "wolf" ? "狼形态" : "人形态"));
     if (u.wolfForm === "human") st.push("人形态猎人心流：本回合已穿越 " + (u.wolfHumanTargets || []).length + " 名敌人；同目标不可重复。");
@@ -9943,6 +10256,29 @@ function aiSkillScore(u, s, pos, rr, cc, w) {
       const debt = Math.min(3, t.soulDebt);
       return debt * (w.dmgW + w.healW * 0.5) + (t.hp <= debt ? w.killW : 0) + 12;
     }
+    case "dragoncharge": {
+      const plans = isDragonForm(u) ? dragonBreachPlans(u) : dragonChargePlans(u);
+      const plan = plans.find((p) => p.target.r === rr && p.target.c === cc);
+      if (!plan) return null;
+      if (isDragonForm(u)) {
+        const cells = dragonBreachCells(pos, plan.dest);
+        const seen = new Set();
+        let sc = 0, hits = 0;
+        for (const [ar, ac] of cells) {
+          const e = unitAt(ar, ac);
+          if (!e || e.player === u.player || seen.has(e.uid) || hiddenFrom(e, u.player)) continue;
+          seen.add(e.uid);
+          hits++;
+          sc += w.dmgW * 2 + (e.hp <= 2 ? w.killW : 0);
+        }
+        return hits ? sc + 10 : 2;
+      }
+      if (plan.hit) {
+        const kill = plan.hit.unit.hp <= 1;
+        return w.dmgW + (kill ? w.killW : 0) + 14 + 4; // 眩晕与后续护盾价值
+      }
+      return 2;
+    }
     case "wolfshift": {
       if (u.wolfAiShiftTurn === turnSerial) return null;
       if (u.wolfForm === "wolf") {
@@ -10310,6 +10646,7 @@ function aiEnumerate() {
         const t = unitAt(pos.r + dr, pos.c + dc);
         if (t && !t.sword && t.player !== u.player && !hiddenFrom(t, u.player)) {
           if (isWolfHuman(u) && !wolfHumanCanAttack(u, t)) continue;
+          if (isDragonForm(u) && !dragonCanNormalAttack(u, t)) continue;
           const res = resolveNormalAttack(u, t);
           const dmg = res.damage + (u.ravenBuff ? 1 : 0) + (u.hammerBuff ? 1 : 0);
           const kill = t.hp <= dmg;
@@ -10331,6 +10668,21 @@ function aiEnumerate() {
           });
         }
       }
+      }
+      // 龙骑士·龙形态：正前方第 2 格敌人（第一格不能有阻挡）
+      if (isDragonForm(u)) {
+        for (const o of dragonFrontAttackTargets(u, pos)) {
+          if (Math.abs(o.r - pos.r) + Math.abs(o.c - pos.c) !== 2) continue;
+          const t = o.target;
+          if (!t || hiddenFrom(t, u.player)) continue;
+          const res = resolveNormalAttack(u, t);
+          const dmg = res.damage + (u.ravenBuff ? 1 : 0) + (u.hammerBuff ? 1 : 0);
+          const kill = t.hp <= dmg;
+          acts.push({
+            type: "attack", u, pos, target: { r: o.r, c: o.c },
+            score: w.dmgW * dmg + (kill ? w.killW : 0) + (res.flank ? w.flankW : 0) + 7,
+          });
+        }
       }
       // 天穹射手：2 格普攻只能沿同一行/列直线
       if (u.heroId === "ranger") {
@@ -11003,6 +11355,7 @@ function aiApplyAction(act) {
 function aiTakeTurn() {
   if (window.Codex && window.Codex.isOpen && window.Codex.isOpen()) return; // 图鉴打开时暂停 AI，关闭后恢复
   if (gameMode !== "ai" || phase !== "battle" || currentPlayer !== aiPlayer) return;
+  for (const u of unitsOf(aiPlayer)) if (u.dragonPending) chooseDragonFormAI(u);
   aiUseTalisman(); // 先考虑使用锦囊（不占用行动）
   aiUseDragonMoves(); // 龙胆：先消耗额外移动机会
   const w = AI_DIFF[aiDifficulty] || AI_DIFF.normal;
@@ -11087,6 +11440,57 @@ function onlineBlocked() {
 function mySide() {
   if (gameMode === "online" && window.NET && window.NET.myPlayer) return window.NET.myPlayer;
   return currentPlayer;
+}
+function dragonPendingFor(player) {
+  return unitsOf(player).find((u) => isDragonknight(u) && u.dragonPending) || null;
+}
+let dragonChoiceEl = null;
+function ensureDragonChoiceModal() {
+  if (dragonChoiceEl) return dragonChoiceEl;
+  dragonChoiceEl = document.createElement("div");
+  dragonChoiceEl.className = "dragon-choice-overlay hidden";
+  dragonChoiceEl.innerHTML =
+    '<div class="dragon-choice-card" role="dialog" aria-modal="true" aria-labelledby="dragon-choice-title">' +
+      '<span class="dragon-choice-eyebrow">DRAGON SOUL AWAKENING</span>' +
+      '<h2 id="dragon-choice-title">龙魂觉醒</h2>' +
+      '<p class="dragon-choice-desc">龙骑士的生命已降至 3 点。选择本局固定的龙形态；选择后不能更换，也不会因生命恢复而退回人形态。</p>' +
+      '<div class="dragon-choice-options">' +
+        '<button type="button" class="dragon-choice-btn ice" data-dragon-form="ice"><span class="dragon-choice-icon">❄️</span><b>冰龙</b><em>0.5 格挡 · 每段独立减伤</em><small>蓝白冰霜龙鳞，适合承受压力与持续作战。</small></button>' +
+        '<button type="button" class="dragon-choice-btn fire" data-dragon-form="fire"><span class="dragon-choice-icon">🔥</span><b>火龙</b><em>普通攻击 +1</em><small>赤红龙鳞与爆燃拖尾，适合快速击杀。</small></button>' +
+      "</div>" +
+      '<div class="dragon-choice-note">选择不消耗行动；完成选择后才能继续本回合行动。</div>' +
+    "</div>";
+  document.body.appendChild(dragonChoiceEl);
+  dragonChoiceEl.querySelectorAll("[data-dragon-form]").forEach((btn) => {
+    btn.addEventListener("click", () => chooseDragonForm(btn.getAttribute("data-dragon-form")));
+  });
+  return dragonChoiceEl;
+}
+function hideDragonChoiceModal() {
+  if (dragonChoiceEl) dragonChoiceEl.classList.add("hidden");
+}
+function syncDragonChoiceModal() {
+  if (phase !== "battle") { hideDragonChoiceModal(); return; }
+  const side = mySide();
+  if (gameMode === "ai" && side === aiPlayer) { hideDragonChoiceModal(); return; }
+  const u = dragonPendingFor(side);
+  if (!u) { hideDragonChoiceModal(); return; }
+  ensureDragonChoiceModal();
+  dragonChoiceEl.classList.remove("hidden");
+}
+function chooseDragonForm(form) {
+  if (form !== "ice" && form !== "fire") return;
+  const side = mySide();
+  const u = dragonPendingFor(side);
+  if (!u) { hideDragonChoiceModal(); return; }
+  if (gameMode === "online") {
+    onlineForward({ type: "dragonForm", form, uid: u.uid });
+    return;
+  }
+  undoLocked = true; // 龙形态一经选择，本局不能通过悔棋重新选择
+  applyDragonFormLocal(u, form, false);
+  hideDragonChoiceModal();
+  render();
 }
 /* 联机：合并服务端权威日志（按 id 去重；重连 / 重复广播不会重复显示） */
 function mergeServerLog(state) {
@@ -11540,6 +11944,11 @@ talismanBtn.addEventListener("click", () => {
 if (detailCloseEl) detailCloseEl.addEventListener("click", () => hideUnitDetail());
 skipBtn.addEventListener("click", () => {
   if (phase === "battle") {
+    if (dragonPendingFor(currentPlayer)) {
+      addLog("请先选择龙魂觉醒形态（冰龙 / 火龙）。");
+      render();
+      return;
+    }
     if (gameMode === "online") {
       onlineForward({ type: "end" });
       return;
@@ -12072,6 +12481,11 @@ window.GameAPI = {
         wolfShiftGrantTurn: spec.wolfShiftGrantTurn || 0,
         wolfExtraUsed: !!spec.wolfExtraUsed,
         wolfKillRefresh: !!spec.wolfKillRefresh,
+        dragonForm: ["ice", "fire"].includes(spec.dragonForm) ? spec.dragonForm : "human",
+        dragonPending: !!spec.dragonPending,
+        dragonAwakened: !!spec.dragonAwakened,
+        dragonHumanUses: spec.dragonHumanUses != null ? spec.dragonHumanUses : 1,
+        dragonDragonUses: spec.dragonDragonUses != null ? spec.dragonDragonUses : 1,
         soulDebt: spec.soulDebt || 0,
         inheritedElement: spec.inheritedElement || null,
         inheritedElementUsed: !!spec.inheritedElementUsed,

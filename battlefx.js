@@ -1427,6 +1427,44 @@
           spawn(tx, ty, 26, { color: "#fde68a", speed: 2.6, life: 520, size: 3 });
         }
         break;
+      case "dragonAwaken": {
+        const col2 = m.form === "ice" ? "#7dd3fc" : "#fb7185";
+        push({ kind: "ring", x, y, r0: geo.cell * 0.12, r1: geo.cell * 1.55, color: col2, width: 5, dur: 760 });
+        push({ kind: "ring", x, y, r0: geo.cell * 1.25, r1: geo.cell * 0.16, color: "#f8fafc", width: 3, dur: 680, delay: 120 });
+        for (let i = 0; i < 5; i++) push({ kind: "ghost", x: x + Math.cos(i * Math.PI * 2 / 5) * geo.cell * 0.72, y: y + Math.sin(i * Math.PI * 2 / 5) * geo.cell * 0.72, r: geo.cell * 0.26, color: col2, dur: 420, delay: i * 45 });
+        push({ kind: "rune", x, y, r: geo.cell * 0.62, color: col2, sides: 6, dur: 850 });
+        spawn(x, y, 42, { color: col2, speed: 2.6, life: 900, size: 3 });
+        break;
+      }
+      case "dragonCharge": {
+        const path = Array.isArray(m.path) ? m.path : [];
+        let lx = x, ly = y;
+        for (const [rr, cc] of path) {
+          const nx = px(cc), ny = py(rr);
+          push({ kind: "ghost", x: nx, y: ny, r: geo.cell * 0.25, color: "#cbd5e1", dur: 300, delay: 22 });
+          lx = nx; ly = ny;
+        }
+        push({ kind: "line", x, y, x2: lx, y2: ly, color: "#e2e8f0", width: 4, dur: 260, alpha: .72 });
+        push({ kind: "slash", x: lx, y: ly, angle: -.65, len: geo.cell * 1.2, width: 5, color: "#f8fafc", dur: 330 });
+        if (m.hit) spawn(lx, ly, 26, { color: "#fef3c7", speed: 2.8, life: 480, size: 2.4 });
+        break;
+      }
+      case "dragonBreach": {
+        const ice = m.form === "ice";
+        const col2 = ice ? "#7dd3fc" : "#fb7185";
+        const path = Array.isArray(m.path) ? m.path : [];
+        for (const [rr, cc] of path) {
+          const nx = px(cc), ny = py(rr);
+          push({ kind: "ring", x: nx, y: ny, r0: geo.cell * 0.08, r1: geo.cell * 0.6, color: col2, width: 2.4, dur: 420 });
+          push({ kind: "ghost", x: nx, y: ny, r: geo.cell * 0.28, color: ice ? "#bae6fd" : "#fecaca", dur: 360, delay: 25 });
+        }
+        if (tx != null) {
+          push({ kind: "wave", x: tx, y: ty, r1: geo.cell * 1.8, color: col2, dur: 720 });
+          push({ kind: "ring", x: tx, y: ty, r0: geo.cell * 0.15, r1: geo.cell * 1.65, color: col2, width: 5, dur: 740 });
+        }
+        spawn(x, y, 32, { color: col2, speed: 2.7, life: 760, size: 3 });
+        break;
+      }
       case "wolfShift":
         push({ kind: "ring", x, y, r0: geo.cell * 0.1, r1: geo.cell * 1.25, color: "#dbeafe", width: 4, dur: 620 });
         push({ kind: "ring", x, y, r0: geo.cell * 0.9, r1: geo.cell * 0.1, color: "#93c5fd", width: 3, dur: 540, delay: 80 });

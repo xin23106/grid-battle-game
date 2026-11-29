@@ -37,6 +37,9 @@
     timewalker:{ c1:"#22d3ee", c2:"#1e1b4b", c3:"#cffafe", weapon:"scepter", aura:"void", build:"robed", head:"halo", acc:"cape", sigil:"eye", dur:280, tilt:3 },
     wolfking:  { c1:"#dbeafe", c2:"#1e3a8a", c3:"#f8fafc", weapon:"blade", aura:"moon", build:"lean", head:"hood", acc:"scarf", sigil:"star", dur:290, tilt:4 },
     wolfking_wolf:{ c1:"#cbd5e1", c2:"#7f1d1d", c3:"#f1f5f9", weapon:"claw", aura:"moon", build:"heavy", head:"horns", acc:"tail", sigil:"claw", dur:260, tilt:7 },
+    dragonknight:{ c1:"#d1d5db", c2:"#334155", c3:"#f8fafc", weapon:"spear", aura:"dragon", build:"armored", head:"helm", acc:"cape", sigil:"dragon", dur:320, tilt:4 },
+    dragonknight_ice:{ c1:"#7dd3fc", c2:"#0c4a6e", c3:"#e0f2fe", weapon:"claw", aura:"ice", build:"winged", head:"horns", acc:"wings", sigil:"dragon", dur:270, tilt:6 },
+    dragonknight_fire:{ c1:"#fb7185", c2:"#7f1d1d", c3:"#fee2e2", weapon:"claw", aura:"fire", build:"winged", head:"horns", acc:"wings", sigil:"dragon", dur:260, tilt:7 },
   };
   const DEFAULT = { c1:"#93c5fd", c2:"#334155", c3:"#e2e8f0", weapon:"sword", aura:"default", build:"lean", head:"hood", acc:"none", sigil:"diamond", dur:340, tilt:4 };
 
@@ -190,8 +193,13 @@
       '</svg>';
   }
 
+  function artIdFor(id, form) {
+    if (id === "wolfking" && form === "wolf") return "wolfking_wolf";
+    if (id === "dragonknight" && (form === "ice" || form === "fire")) return "dragonknight_" + form;
+    return id;
+  }
   function visualHTML(id, extraClass, form) {
-    const artId = id === "wolfking" && form === "wolf" ? "wolfking_wolf" : id;
+    const artId = artIdFor(id, form);
     const L = look(artId);
     return '<span class="hero-aura aura-' + L.aura + '"></span>' +
       '<span class="hero-particle-field" aria-hidden="true"><i></i><i></i><i></i></span>' +
@@ -200,7 +208,7 @@
 
   function applyVars(el, id, form) {
     if (!el) return;
-    const artId = id === "wolfking" && form === "wolf" ? "wolfking_wolf" : id;
+    const artId = artIdFor(id, form);
     const L = look(artId);
     el.style.setProperty("--c1", L.c1);
     el.style.setProperty("--c2", L.c2);
@@ -223,7 +231,7 @@
     wxt:"pull", metalpierce:"ranged", metalarmor:"defense", metaltide:"buff", meditate:"lotus",
     divinepalm:"thrust", stealth:"stealth", mistdash:"dash", shadowfang:"slash",
     push:"thrust", charge:"dash", raikiri:"ranged", thunderblade:"dash", crosstep:"dash", riftslash:"dash", voidstep:"teleport", holyguard:"defense", warhammer:"thrust", titan:"defense", guardianmark:"defense", destinybond:"channel", fiveelements:"channel", soulbrand:"channel", soulclear:"ranged",
-    wolfshift:"summon", wolfhunter:"dash", wolffullmoon:"area",
+    wolfshift:"summon", wolfhunter:"dash", wolffullmoon:"area", dragoncharge:"dash",
     susano_dash:"dash", susano_pull:"pull", susano_arrow:"ranged", susano_crow:"summon",
   };
   function poseFor(heroId, skill, stage) {
@@ -340,6 +348,8 @@
       inner = '<path d="M4 4 Q8 10 12 12 Q16 14 20 20 M8 3 Q10 9 13 11 M3 8 Q9 10 11 13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/><path d="M15 7 H22 M15 12 H22 M15 17 H22" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" opacity=".8"/>';
     } else if (/wolffullmoon/.test(t)) {
       inner = '<circle cx="12" cy="10" r="6.5" fill="currentColor" opacity=".9"/><path d="M5 19 Q12 15 19 19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M2 8 L5 10 M22 8 L19 10 M6 2 L8 5 M18 2 L16 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>';
+    } else if (/dragoncharge/.test(t)) {
+      inner = '<path d="M3 18 Q8 14 10 10 Q12 6 16 4 Q14 9 12 12 Q16 11 20 13 Q15 15 12 17 Q9 19 3 18 Z" fill="currentColor" opacity=".9"/><path d="M5 21 L9 16 M9 22 L12 17 M14 21 L16 17" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>';
     } else if (/soulbrand/.test(t)) {
       inner = '<path d="M7 4 Q3 12 7 20 M17 4 Q21 12 17 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M8 8 H16 M8 16 H16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/>';
     } else if (/soulclear/.test(t)) {
@@ -377,9 +387,9 @@
     mirror: { portrait: "art/mirror-portrait.webp?v=2", board: "art/mirror-board.webp?v=2", avatar: "art/mirror-avatar.webp?v=2", icon: "art/mirror-icon.webp?v=2", silhouette: "art/mirror-silhouette.webp?v=2" },
     undead: { portrait: "art/undead-portrait.webp", board: "art/undead-board.webp", avatar: "art/undead-avatar.webp", icon: "art/undead-icon.webp", silhouette: "art/undead-silhouette.webp" },
   };
-  function portraitHTML(id, extraClass) {
+  function portraitHTML(id, extraClass, form) {
     const art = HERO_ART[id];
-    if (!art || !art.portrait) return visualHTML(id, extraClass);
+    if (!art || !art.portrait) return visualHTML(id, extraClass, form);
     const src = (extraClass && extraClass.indexOf("mini") >= 0 && art.avatar) ? art.avatar : art.portrait;
     return '<span class="hero-art-wrap ' + (extraClass || "") + '">' +
       '<img class="hero-art-img" src="' + src + '" alt="" ' +
