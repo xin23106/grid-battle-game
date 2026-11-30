@@ -3,7 +3,6 @@ $root = Split-Path -Parent $MyInvocation.MyCommand.Definition
 $logPath = Join-Path $root "auto-tunnel.log"
 $cfPath = Join-Path $root "tools\cloudflared.exe"
 $cfLog = Join-Path $root "auto-tunnel-cloudflared.log"
-$cfCmd = Join-Path $root "auto-tunnel-cloudflared.cmd"
 $serverOut = Join-Path $root "auto-tunnel-server.out.log"
 $serverErr = Join-Path $root "auto-tunnel-server.err.log"
 
@@ -37,7 +36,7 @@ if (-not $mutex.WaitOne(0)) {
   exit 0
 }
 
-Write-Log "=== Auto tunnel startup begin ==="
+Write-Log "=== Auto tunnel startup begin (v4) ==="
 try {
   if (-not (Test-Path $cfPath)) { throw "cloudflared not found: $cfPath" }
   $node = Get-Command node.exe -ErrorAction Stop
@@ -70,6 +69,9 @@ try {
     if ($netNow -match 'const CLOUD_SERVER\s*=\s*"wss://([^"]+)"') { $currentHost = $Matches[1] }
   } catch { }
   $url = $null
+  $cf = $null
+  $tunnelProc = $null
+  $tunnelReader = $null
   if ($existing.Count -gt 0 -and $currentHost) {
     try {
       $r = Invoke-WebRequest -UseBasicParsing ("https://" + $currentHost) -TimeoutSec 8
@@ -89,30 +91,41 @@ try {
     Start-Sleep -Milliseconds 700
 
     # Quick tunnels can transiently answer HTTP 429; retry with a pause.
-    # Start through a small relative-path .cmd wrapper: cmd's redirection allows
-    # the log to be read while cloudflared is running, unlike Start-Process redirects.
-    $cfWrapper = "@echo off`r`ntools\cloudflared.exe tunnel --url http://localhost:3000 --no-autoupdate > auto-tunnel-cloudflared.log 2>&1`r`n"
+    # Read cloudflared's stderr pipe directly: redirected log files stay locked
+    # until the process exits, so they cannot be tailed while the tunnel runs.
     for ($attempt = 1; $attempt -le 5; $attempt++) {
-      [System.IO.File]::WriteAllText($cfCmd, $cfWrapper, [System.Text.ASCIIEncoding]::new())
       Remove-Item $cfLog -Force -ErrorAction SilentlyContinue
       Write-Log ("Starting cloudflared (attempt " + $attempt + "/5)")
-      $cf = Start-Process -FilePath $cfCmd -WorkingDirectory $root -WindowStyle Hidden -PassThru
+      $psi = New-Object System.Diagnostics.ProcessStartInfo
+      $psi.FileName = $cfPath
+      $psi.Arguments = "tunnel --url http://localhost:3000 --no-autoupdate"
+      $psi.WorkingDirectory = $root
+      $psi.UseShellExecute = $false
+      $psi.CreateNoWindow = $true
+      $psi.RedirectStandardError = $true
+      $psi.RedirectStandardOutput = $false
+      $cf = New-Object System.Diagnostics.Process
+      $cf.StartInfo = $psi
+      [void]$cf.Start()
 
-      for ($i = 0; $i -lt 60; $i++) {
-        Start-Sleep -Milliseconds 750
-        $text = ""
-        try { if (Test-Path $cfLog) { $text = [System.IO.File]::ReadAllText($cfLog) } } catch { }
-        if ($text -match "https://([a-z0-9][a-z0-9-]*\.trycloudflare\.com)") {
+      while (-not $cf.HasExited) {
+        $line = $cf.StandardError.ReadLine()
+        if ($null -eq $line) { break }
+        try { [System.IO.File]::AppendAllText($cfLog, $line + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false)) } catch { }
+        if ($line -match "https://([a-z0-9][a-z0-9-]*\.trycloudflare\.com)") {
           $url = $Matches[0]
           break
         }
-        if ($cf.HasExited) { break }
       }
       if ($url) { break }
       $tail = ""
       try { if (Test-Path $cfLog) { $tail = ([System.IO.File]::ReadAllText($cfLog) -split "`r?`n" | Select-Object -Last 3) -join " | " } } catch { }
       Write-Log ("cloudflared attempt " + $attempt + " failed: " + $tail)
-      if (-not $cf.HasExited) { & taskkill.exe /PID $cf.Id /T /F 2>&1 | Out-Null }
+      try {
+        if (-not $cf.HasExited) { $cf.Kill(); [void]$cf.WaitForExit(3000) }
+        $cf.Dispose()
+      } catch { }
+      $cf = $null
       Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
         $_.Name -match "cloudflared" -and $_.CommandLine -and
         $_.CommandLine -match "--url\s+http://localhost:3000"
@@ -120,7 +133,61 @@ try {
       if ($attempt -lt 5) { Start-Sleep -Seconds 45 }
     }
   }
-  if (-not $url) { throw "cloudflared did not produce a quick-tunnel URL after retries" }
+  if ($url -and $cf) {
+    $tunnelProc = $cf
+    $tunnelReader = $cf.StandardError
+  }
+
+  # Serveo fallback for when Cloudflare's quick-tunnel store is rate-limited.
+  if (-not $url) {
+    $ssh = Get-Command ssh.exe -ErrorAction SilentlyContinue
+    if ($ssh) {
+      Write-Log "Cloudflare unavailable; falling back to Serveo"
+      $knownHosts = Join-Path $env:TEMP "gridbattle_known_hosts_serveo"
+      for ($attempt = 1; $attempt -le 2; $attempt++) {
+        Remove-Item $cfLog -Force -ErrorAction SilentlyContinue
+        Write-Log ("Starting Serveo over SSH (attempt " + $attempt + "/2)")
+        $sshArgs = '-T -o StrictHostKeyChecking=no -o UserKnownHostsFile="' + $knownHosts + '" -o ServerAliveInterval=30 -R 80:127.0.0.1:3000 serveo.net'
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $env:ComSpec
+        $psi.Arguments = '/d /s /c "' + $ssh.Source + " " + $sshArgs + ' 2>&1"'
+        $psi.WorkingDirectory = $root
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $false
+        $serveo = New-Object System.Diagnostics.Process
+        $serveo.StartInfo = $psi
+        [void]$serveo.Start()
+
+        while (-not $serveo.HasExited) {
+          $line = $serveo.StandardOutput.ReadLine()
+          if ($null -eq $line) { break }
+          try { [System.IO.File]::AppendAllText($cfLog, $line + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false)) } catch { }
+          if ($line -match "https://([a-z0-9][a-z0-9.-]*\.(?:serveousercontent\.com|serveo\.net))") {
+            $url = $Matches[0]
+            break
+          }
+        }
+        if ($url) {
+          $tunnelProc = $serveo
+          $tunnelReader = $serveo.StandardOutput
+          break
+        }
+        $tail = ""
+        try { if (Test-Path $cfLog) { $tail = ([System.IO.File]::ReadAllText($cfLog) -split "`r?`n" | Select-Object -Last 3) -join " | " } } catch { }
+        Write-Log ("Serveo attempt " + $attempt + " failed: " + $tail)
+        try {
+          if (-not $serveo.HasExited) { & taskkill.exe /PID $serveo.Id /T /F 2>&1 | Out-Null }
+          $serveo.Dispose()
+        } catch { }
+        if ($attempt -lt 2) { Start-Sleep -Seconds 10 }
+      }
+    } else {
+      Write-Log "SSH not found; Serveo fallback unavailable"
+    }
+  }
+  if (-not $url) { throw "Both Cloudflare and Serveo failed to produce a tunnel URL" }
   $hostName = ([Uri]$url).Host
   Write-Log "Tunnel URL: $url"
 
@@ -187,6 +254,21 @@ try {
   }
   if (-not $pushed) { Write-Log "WARNING: tunnel is live locally, but GitHub push failed. Pages keeps the previous URL." }
   Write-Log "=== Auto tunnel startup done ==="
+
+  # Keep this process alive so cloudflared's stderr pipe stays connected.
+  # Exiting would leave the tunnel alive but unable to log; this also lets us
+  # append a readable mirror of its output for troubleshooting.
+  if ($tunnelProc -and -not $tunnelProc.HasExited) {
+    Write-Log "Monitoring tunnel; leave this process running"
+    while (-not $tunnelProc.HasExited) {
+      try {
+        $line = $tunnelReader.ReadLine()
+        if ($null -eq $line) { Start-Sleep -Milliseconds 500; continue }
+        try { [System.IO.File]::AppendAllText($cfLog, $line + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false)) } catch { }
+      } catch { Start-Sleep -Seconds 1 }
+    }
+    Write-Log "tunnel process exited"
+  }
 } catch {
   Write-Log ("ERROR: " + $_.Exception.Message)
 } finally {

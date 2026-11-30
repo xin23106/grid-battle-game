@@ -257,14 +257,16 @@ node server.js             # 默认 ws://0.0.0.0:3000
 
 1. 检查并启动游戏服务器 `server/server.js`（已在运行则跳过）；
 2. 启动 `tools/cloudflared.exe` 临时隧道；若已有健康隧道则复用，避免频繁重开触发限流；
-3. 把新隧道写入 `net.js`、递增 `index.html` 的 `net.js?v=` 版本号；
-4. 自动提交并推送到 GitHub，让 Pages 使用新地址。
+3. Cloudflare 临时隧道连续失败（例如 429 限流）时，自动改用 **Serveo（SSH 反向隧道）** 作为兜底；
+4. 把新隧道写入 `net.js`、递增 `index.html` 的 `net.js?v=` 版本号；
+5. 自动提交并推送到 GitHub，让 Pages 使用新地址。
 
 - 手动启动：`schtasks /Run /TN GridBattleAutoTunnel`
 - 查看状态：`schtasks /Query /TN GridBattleAutoTunnel /V /FO LIST`
-- 日志：`auto-tunnel.log`（隧道原始输出：`auto-tunnel-cloudflared.log`）
+- 日志：`auto-tunnel.log`（启动与推送记录；隧道原始输出：`auto-tunnel-cloudflared.log`）
 - 脚本：`auto-tunnel.ps1`（实际逻辑）、`auto-tunnel.vbs`（隐藏窗口启动器）
-- 如果 Cloudflare 临时隧道短时返回 429，脚本会自动等待并重试；推送失败时也会重试，日志中会留下警告。
+- 脚本启动隧道后会**常驻后台监听** cloudflared 输出并维持管道；计划任务本身会立即显示“已完成”，这是正常的，可在任务管理器看到 `powershell.exe` 与 `cloudflared.exe`。
+- 如果 Cloudflare 临时隧道短时返回 429，脚本会自动等待并重试；仍失败则改用 Serveo（需要 Windows 自带 `ssh.exe`，可用 `Get-Command ssh` 检查）。推送失败时也会重试，日志中会留下警告。
 - 该任务在**用户登录后**运行；未登录 Windows 不会启动。需要先安装 Node.js、Git，并保持 `tools/cloudflared.exe` 存在。
 
 ### 联机专属规则：随机选将 · 隐藏部署 · 锦囊保密
@@ -359,7 +361,7 @@ node server.js             # 默认 ws://0.0.0.0:3000
 - **登录后自动开临时隧道**
   - 新增 `auto-tunnel.ps1` / `auto-tunnel.vbs`，并注册 Windows 计划任务 `GridBattleAutoTunnel`。
   - 登录后自动启动游戏服务器与 cloudflared、更新 `net.js` 隧道地址和缓存版本，并提交推送到 GitHub Pages。
-  - 复用健康隧道、429 自动重试、推送重试；运行日志见 `auto-tunnel.log`。
+  - 复用健康隧道、429 自动重试、推送重试；Cloudflare 连续失败时自动回退到 Serveo（SSH 反向隧道）；运行日志见 `auto-tunnel.log`。
 
 - **骑士 / 天道超生命值调整**
   - 骑士与天道超基础生命值由 6 提升至 **7**。
