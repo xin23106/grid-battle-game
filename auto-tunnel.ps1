@@ -93,9 +93,9 @@ try {
     # Quick tunnels can transiently answer HTTP 429; retry with a pause.
     # Read cloudflared's stderr pipe directly: redirected log files stay locked
     # until the process exits, so they cannot be tailed while the tunnel runs.
-    for ($attempt = 1; $attempt -le 5; $attempt++) {
+    for ($attempt = 1; $attempt -le 2; $attempt++) {
       Remove-Item $cfLog -Force -ErrorAction SilentlyContinue
-      Write-Log ("Starting cloudflared (attempt " + $attempt + "/5)")
+      Write-Log ("Starting cloudflared (attempt " + $attempt + "/2)")
       $psi = New-Object System.Diagnostics.ProcessStartInfo
       $psi.FileName = $cfPath
       $psi.Arguments = "tunnel --url http://localhost:3000 --no-autoupdate"
@@ -130,7 +130,7 @@ try {
         $_.Name -match "cloudflared" -and $_.CommandLine -and
         $_.CommandLine -match "--url\s+http://localhost:3000"
       } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-      if ($attempt -lt 5) { Start-Sleep -Seconds 45 }
+      if ($attempt -lt 2) { Start-Sleep -Seconds 30 }
     }
   }
   if ($url -and $cf) {
