@@ -251,6 +251,22 @@ node server.js             # 默认 ws://0.0.0.0:3000
 - ⚠️ 需要本机**一直开着**（游戏服务器 `node server.js` + 隧道窗口都不能关）。
 - `net.js` 顶部的 `CLOUD_SERVER` 常量用于给**公网页面**指定默认服务器地址；隧道地址变了改这一行并推送即可。
 
+#### 登录 Windows 后自动开隧道（本机已配置）
+
+本机已经注册计划任务 **`GridBattleAutoTunnel`**，每次登录 Windows 约 20 秒后自动：
+
+1. 检查并启动游戏服务器 `server/server.js`（已在运行则跳过）；
+2. 启动 `tools/cloudflared.exe` 临时隧道；若已有健康隧道则复用，避免频繁重开触发限流；
+3. 把新隧道写入 `net.js`、递增 `index.html` 的 `net.js?v=` 版本号；
+4. 自动提交并推送到 GitHub，让 Pages 使用新地址。
+
+- 手动启动：`schtasks /Run /TN GridBattleAutoTunnel`
+- 查看状态：`schtasks /Query /TN GridBattleAutoTunnel /V /FO LIST`
+- 日志：`auto-tunnel.log`（隧道原始输出：`auto-tunnel-cloudflared.log`）
+- 脚本：`auto-tunnel.ps1`（实际逻辑）、`auto-tunnel.vbs`（隐藏窗口启动器）
+- 如果 Cloudflare 临时隧道短时返回 429，脚本会自动等待并重试；推送失败时也会重试，日志中会留下警告。
+- 该任务在**用户登录后**运行；未登录 Windows 不会启动。需要先安装 Node.js、Git，并保持 `tools/cloudflared.exe` 存在。
+
 ### 联机专属规则：随机选将 · 隐藏部署 · 锦囊保密
 
 联网真人对战与单机 / AI 不同——为公平起见由**服务端**执行以下机制：
@@ -339,6 +355,11 @@ node server.js             # 默认 ws://0.0.0.0:3000
 ---
 
 ## 十六、更新记录（最近改动）
+
+- **登录后自动开临时隧道**
+  - 新增 `auto-tunnel.ps1` / `auto-tunnel.vbs`，并注册 Windows 计划任务 `GridBattleAutoTunnel`。
+  - 登录后自动启动游戏服务器与 cloudflared、更新 `net.js` 隧道地址和缓存版本，并提交推送到 GitHub Pages。
+  - 复用健康隧道、429 自动重试、推送重试；运行日志见 `auto-tunnel.log`。
 
 - **骑士 / 天道超生命值调整**
   - 骑士与天道超基础生命值由 6 提升至 **7**。

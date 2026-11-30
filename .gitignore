@@ -24,6 +24,11 @@ __pycache__/
 *.log
 npm-debug.log*
 
+# 自动隧道运行时生成
+auto-tunnel-cloudflared.cmd
+cf-run.cmd
+cf-test.*
+
 # 编辑器 / 系统
 .vscode/
 .idea/
