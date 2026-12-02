@@ -29,12 +29,22 @@ function Test-Server {
     return ($r.StatusCode -ge 200 -and $r.StatusCode -lt 500)
   } catch { return $false }
 }
+function Test-PublicTunnel([string]$targetUrl) {
+  if (-not $targetUrl) { return $false }
+  try {
+    $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+    if ($curl) {
+      $code = (& $curl.Source -s -o NUL -w "%{http_code}" --noproxy "*" --max-time 15 $targetUrl 2>$null)
+      if ($LASTEXITCODE -eq 0 -and ([string]$code).Trim() -match '^[23]\d\d$') { return $true }
+      return $false
+    }
+    $r = Invoke-WebRequest -UseBasicParsing $targetUrl -TimeoutSec 12
+    return ($r.StatusCode -ge 200 -and $r.StatusCode -lt 500)
+  } catch { return $false }
+}
 function Wait-TunnelReachable([string]$targetUrl, [int]$seconds) {
   for ($i = 0; $i -lt $seconds; $i++) {
-    try {
-      $r = Invoke-WebRequest -UseBasicParsing $targetUrl -TimeoutSec 5
-      if ($r.StatusCode -ge 200 -and $r.StatusCode -lt 500) { return $true }
-    } catch { }
+    if (Test-PublicTunnel $targetUrl) { return $true }
     Start-Sleep -Seconds 1
   }
   return $false
@@ -131,13 +141,10 @@ try {
   $tunnelProc = $null
   $tunnelReader = $null
   if ($existing.Count -gt 0 -and $currentHost) {
-    try {
-      $r = Invoke-WebRequest -UseBasicParsing ("https://" + $currentHost) -TimeoutSec 8
-      if ($r.StatusCode -ge 200 -and $r.StatusCode -lt 500) {
-        $url = "https://" + $currentHost
-        Write-Log ("Reusing healthy tunnel: " + $url)
-      }
-    } catch { }
+    if (Test-PublicTunnel ("https://" + $currentHost)) {
+      $url = "https://" + $currentHost
+      Write-Log ("Reusing healthy tunnel: " + $url)
+    }
   }
 
   if (-not $url) {

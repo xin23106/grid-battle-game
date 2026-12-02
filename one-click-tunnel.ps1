@@ -46,6 +46,12 @@ function Get-LatestTunnelUrl {
 function Test-PublicUrl([string]$url) {
   if (-not $url) { return $false }
   try {
+    $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+    if ($curl) {
+      $code = (& $curl.Source -s -o NUL -w "%{http_code}" --noproxy "*" --max-time 12 $url 2>$null)
+      if ($LASTEXITCODE -eq 0 -and ([string]$code).Trim() -match '^[23]\d\d$') { return $true }
+      return $false
+    }
     $r = Invoke-WebRequest -UseBasicParsing $url -TimeoutSec 10
     return ($r.StatusCode -ge 200 -and $r.StatusCode -lt 500)
   } catch { return $false }
