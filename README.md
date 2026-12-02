@@ -264,8 +264,9 @@ node server.js             # 默认 ws://0.0.0.0:3000
 - **一键启动**：双击桌面快捷方式「**一键开联机隧道**」（或项目内 `一键开隧道.vbs`）。隧道健康时直接打开游戏；隧道没开、已失效或进程卡住时，会先停止旧隧道、重启并等待新地址就绪，然后打开游戏。连续点击不会重复启动。
 - 手动启动：`schtasks /Run /TN GridBattleAutoTunnel`
 - 查看状态：`schtasks /Query /TN GridBattleAutoTunnel /V /FO LIST`
-- 日志：`auto-tunnel.log`（启动与推送记录；隧道原始输出：`auto-tunnel-cloudflared.log`）；一键启动日志：`one-click-tunnel.log`
-- 脚本：`auto-tunnel.ps1`（实际逻辑）、`auto-tunnel.vbs`（隐藏窗口启动器）、`one-click-tunnel.ps1` / `一键开隧道.vbs`（一键启动并打开游戏）
+- 日志：`auto-tunnel.log`（启动与推送记录；隧道原始输出：`auto-tunnel-cloudflared.log`）；一键启动日志：`one-click-tunnel.log`；睡眠阻止日志：`tunnel-keepawake.log`
+- 脚本：`auto-tunnel.ps1`（实际逻辑）、`auto-tunnel.vbs`（隐藏窗口启动器）、`one-click-tunnel.ps1` / `一键开隧道.vbs`（一键启动并打开游戏）、`tunnel-keepawake.ps1`（隧道运行时阻止系统睡眠）
+- **自动阻止睡眠**：只要隧道进程还在运行，会阻止系统空闲睡眠；屏幕仍可关闭。关闭隧道（结束云端隧道进程）后会立即释放睡眠阻止。手动点击“睡眠”、合盖睡眠或电量严重不足仍可能中断联机，笔记本建议把合盖动作设为“不采取操作”。
 - 脚本启动隧道后会**常驻后台监听** cloudflared 输出并维持管道；计划任务本身会立即显示“已完成”，这是正常的，可在任务管理器看到 `powershell.exe` 与 `cloudflared.exe`。
 - 如果 Cloudflare 临时隧道短时返回 429，脚本会自动等待并重试；仍失败则改用 Serveo（需要 Windows 自带 `ssh.exe`，可用 `Get-Command ssh` 检查）。推送失败时也会重试，日志中会留下警告。
 - 该任务在**用户登录后**运行；未登录 Windows 不会启动。需要先安装 Node.js、Git，并保持 `tools/cloudflared.exe` 存在。
@@ -358,6 +359,11 @@ node server.js             # 默认 ws://0.0.0.0:3000
 ---
 
 ## 十六、更新记录（最近改动）
+
+- **隧道运行时自动阻止睡眠**
+  - 新增 `tunnel-keepawake.ps1`：检测到 Cloudflare/Serveo 隧道进程时调用 Windows `SetThreadExecutionState`，阻止系统空闲睡眠；隧道进程结束后自动释放。
+  - 一键启动和登录自动隧道都会启动该监控；重复启动有单实例锁。
+  - 只阻止系统睡眠，屏幕仍可关闭；合盖和手动睡眠仍可能中断联机。
 
 - **隧道稳定性与一键联机修复**
   - cloudflared 固定使用 **HTTP/2**，避免默认 QUIC 下“隧道创建成功但公网地址不可达”的问题。

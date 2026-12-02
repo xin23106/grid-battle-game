@@ -112,7 +112,23 @@ function Wait-UntilReachable([string]$url, [int]$timeoutSeconds) {
   return $false
 }
 
+function Start-KeepAwake {
+  $keepAwakeScript = Join-Path $root "tunnel-keepawake.ps1"
+  if (-not (Test-Path $keepAwakeScript)) { return }
+  $existing = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+    $_.Name -eq "powershell.exe" -and $_.CommandLine -and
+    $_.CommandLine -match "-File\s+.*tunnel-keepawake\.ps1"
+  })
+  if ($existing.Count -eq 0) {
+    Write-LauncherLog "Starting tunnel keep-awake monitor"
+    Start-Process -FilePath "powershell.exe" `
+      -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", $keepAwakeScript) `
+      -WorkingDirectory $root -WindowStyle Hidden
+  }
+}
+
 function Open-Game([string]$tunnelUrl) {
+  Start-KeepAwake
   $hostName = ([Uri]$tunnelUrl).Host
   $server = [Uri]::EscapeDataString("wss://" + $hostName)
   $url = $gameUrl + "?server=" + $server

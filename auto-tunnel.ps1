@@ -29,6 +29,20 @@ function Test-Server {
     return ($r.StatusCode -ge 200 -and $r.StatusCode -lt 500)
   } catch { return $false }
 }
+function Start-KeepAwake {
+  $keepAwakeScript = Join-Path $root "tunnel-keepawake.ps1"
+  if (-not (Test-Path $keepAwakeScript)) { return }
+  $existing = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+    $_.Name -eq "powershell.exe" -and $_.CommandLine -and
+    $_.CommandLine -match "-File\s+.*tunnel-keepawake\.ps1"
+  })
+  if ($existing.Count -eq 0) {
+    Write-Log "Starting tunnel keep-awake monitor"
+    Start-Process -FilePath "powershell.exe" `
+      -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", $keepAwakeScript) `
+      -WorkingDirectory $root -WindowStyle Hidden
+  }
+}
 function Test-PublicTunnel([string]$targetUrl) {
   if (-not $targetUrl) { return $false }
   try {
@@ -312,6 +326,7 @@ try {
     Start-Sleep -Seconds 15
   }
   if (-not $pushed) { Write-Log "WARNING: tunnel is live locally, but GitHub push failed. Pages keeps the previous URL." }
+  Start-KeepAwake
   Write-Log "=== Auto tunnel startup done ==="
 
   # Keep this process alive so cloudflared's stderr pipe stays connected.
