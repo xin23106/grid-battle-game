@@ -359,6 +359,11 @@ node server.js             # 默认 ws://0.0.0.0:3000
 
 ## 十六、更新记录（最近改动）
 
+- **隧道稳定性与一键联机修复**
+  - cloudflared 固定使用 **HTTP/2**，避免默认 QUIC 下“隧道创建成功但公网地址不可达”的问题。
+  - 一键按钮打开游戏后自动进入在线面板并连接当前隧道，不再停留在主菜单。
+  - 隧道健康探测改用直连 `curl`，避开系统代理导致的 TLS 误判；失效时自动重启，不会堆叠进程。
+
 - **登录后自动开临时隧道**
   - 新增 `auto-tunnel.ps1` / `auto-tunnel.vbs`，并注册 Windows 计划任务 `GridBattleAutoTunnel`。
   - 登录后自动启动游戏服务器与 cloudflared、更新 `net.js` 隧道地址和缓存版本，并提交推送到 GitHub Pages。

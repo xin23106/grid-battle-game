@@ -163,7 +163,7 @@ try {
       Write-Log ("Starting cloudflared (attempt " + $attempt + "/2)")
       $psi = New-Object System.Diagnostics.ProcessStartInfo
       $psi.FileName = $cfPath
-      $psi.Arguments = "tunnel --url http://localhost:3000 --no-autoupdate"
+      $psi.Arguments = "tunnel --url http://localhost:3000 --no-autoupdate --protocol http2"
       $psi.WorkingDirectory = $root
       $psi.UseShellExecute = $false
       $psi.CreateNoWindow = $true

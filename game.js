@@ -10356,6 +10356,12 @@ function handleUrlParams() {
     if (window.NET && want && want !== window.NET.serverUrl) window.NET.setUrl(want);
     else if (window.NET) window.NET.connect();
   }
+  if (server && !room) {
+    // Opened from the one-click tunnel shortcut: show the online panel and
+    // connect immediately instead of leaving the player on the main menu.
+    showMenu("online");
+    if (onlineStatus) onlineStatus.innerHTML = "正在连接服务器 <code>" + want + "</code> …";
+  }
   if (room) {
     autoJoinRoom = room;
     showMenu("online");
@@ -12239,6 +12245,9 @@ window.onNetStatus = (NET) => {
   } else {
     connBadge.textContent = NET.connected ? "已连接服务器" : "未连接服务器";
     connBadge.className = "conn-badge " + (NET.connected ? "ok" : "bad");
+  }
+  if (onlineStatus && !NET.code) {
+    onlineStatus.textContent = NET.connected ? "已连接服务器，可创建或加入房间" : "正在连接服务器…";
   }
   const rd = NET.ready || { 1: false, 2: false };
   readyP1.textContent = "玩家1 " + (rd[1] ? "已准备" : "未准备");
