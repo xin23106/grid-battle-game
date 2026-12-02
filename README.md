@@ -367,7 +367,7 @@ node server.js             # 默认 ws://0.0.0.0:3000
 - **登录后自动开临时隧道**
   - 新增 `auto-tunnel.ps1` / `auto-tunnel.vbs`，并注册 Windows 计划任务 `GridBattleAutoTunnel`。
   - 登录后自动启动游戏服务器与 cloudflared、更新 `net.js` 隧道地址和缓存版本，并提交推送到 GitHub Pages。
-  - 复用健康隧道、429 自动重试、推送重试；Cloudflare 连续失败时自动回退到 Serveo（SSH 反向隧道）；运行日志见 `auto-tunnel.log`。
+  - 复用健康隧道、429 自动重试、推送重试；Cloudflare 使用 **HTTP/2**。只有在**未启用系统代理**时才回退到 Serveo（当前机器的代理无法完成 Serveo 的 TLS，因此代理开启时不会发布不可用的 Serveo 地址）；运行日志见 `auto-tunnel.log`。
   - 新增桌面快捷方式「一键开联机隧道」：隧道健康则直接打开游戏；未开或旧隧道失效时会自动清理并重启隧道，等待新地址就绪后打开游戏。带单实例锁，连续点击不会重复开隧道。
 
 - **骑士 / 天道超生命值调整**

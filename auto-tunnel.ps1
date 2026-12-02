@@ -104,7 +104,7 @@ if (-not $mutex.WaitOne(0)) {
   exit 0
 }
 
-Write-Log "=== Auto tunnel startup begin (v5) ==="
+Write-Log "=== Auto tunnel startup begin (v6) ==="
 try {
   if (-not (Test-Path $cfPath)) { throw "cloudflared not found: $cfPath" }
   $node = Get-Command node.exe -ErrorAction Stop
@@ -158,9 +158,9 @@ try {
     # Quick tunnels can transiently answer HTTP 429; retry with a pause.
     # Read cloudflared's stderr pipe directly: redirected log files stay locked
     # until the process exits, so they cannot be tailed while the tunnel runs.
-    for ($attempt = 1; $attempt -le 2; $attempt++) {
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
       Remove-Item $cfLog -Force -ErrorAction SilentlyContinue
-      Write-Log ("Starting cloudflared (attempt " + $attempt + "/2)")
+      Write-Log ("Starting cloudflared (attempt " + $attempt + "/3)")
       $psi = New-Object System.Diagnostics.ProcessStartInfo
       $psi.FileName = $cfPath
       $psi.Arguments = "tunnel --url http://localhost:3000 --no-autoupdate --protocol http2"
@@ -195,7 +195,7 @@ try {
         $_.Name -match "cloudflared" -and $_.CommandLine -and
         $_.CommandLine -match "--url\s+http://localhost:3000"
       } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-      if ($attempt -lt 2) { Start-Sleep -Seconds 30 }
+      if ($attempt -lt 3) { Start-Sleep -Seconds 25 }
     }
   }
   if ($url -and $cf) {
@@ -203,16 +203,21 @@ try {
     $tunnelReader = $cf.StandardError
   }
 
-  # Serveo fallback for when Cloudflare's quick-tunnel store is rate-limited.
+  # Serveo fallback only when no system proxy is active. The local proxy used
+  # on this machine cannot complete TLS to Serveo's tunnel domain.
   if (-not $url) {
-    $serveo = Start-ServeoTunnel
-    if ($serveo) {
-      $url = $serveo.Url
-      $tunnelProc = $serveo.Proc
-      $tunnelReader = $serveo.Reader
+    if (Get-RegistryProxy) {
+      Write-Log "Cloudflare failed and a system proxy is active; not using Serveo"
+    } else {
+      $serveo = Start-ServeoTunnel
+      if ($serveo) {
+        $url = $serveo.Url
+        $tunnelProc = $serveo.Proc
+        $tunnelReader = $serveo.Reader
+      }
     }
   }
-  if (-not $url) { throw "Both Cloudflare and Serveo failed to produce a tunnel URL" }
+  if (-not $url) { throw "No Cloudflare tunnel URL was produced; net.js was left unchanged" }
   $hostName = ([Uri]$url).Host
   Write-Log "Tunnel URL: $url"
 
@@ -223,23 +228,27 @@ try {
   # A quick tunnel can be provisioned but never connect. In that case discard
   # it and use Serveo instead of publishing a dead address.
   if (-not $reachable -and $url -match "trycloudflare\.com") {
-    Write-Log "Cloudflare tunnel did not connect; switching to Serveo"
-    try {
-      if ($tunnelProc -and -not $tunnelProc.HasExited) {
-        & taskkill.exe /PID $tunnelProc.Id /T /F 2>&1 | Out-Null
+    if (Get-RegistryProxy) {
+      Write-Log "Cloudflare tunnel did not connect and a system proxy is active; not switching to Serveo"
+    } else {
+      Write-Log "Cloudflare tunnel did not connect; switching to Serveo"
+      try {
+        if ($tunnelProc -and -not $tunnelProc.HasExited) {
+          & taskkill.exe /PID $tunnelProc.Id /T /F 2>&1 | Out-Null
+        }
+      } catch { }
+      $tunnelProc = $null
+      $tunnelReader = $null
+      $serveo = Start-ServeoTunnel
+      if ($serveo) {
+        $url = $serveo.Url
+        $tunnelProc = $serveo.Proc
+        $tunnelReader = $serveo.Reader
+        $hostName = ([Uri]$url).Host
+        Write-Log "Tunnel URL: $url"
+        $reachable = Wait-TunnelReachable $url 45
+        Write-Log "Tunnel reachable: $reachable"
       }
-    } catch { }
-    $tunnelProc = $null
-    $tunnelReader = $null
-    $serveo = Start-ServeoTunnel
-    if ($serveo) {
-      $url = $serveo.Url
-      $tunnelProc = $serveo.Proc
-      $tunnelReader = $serveo.Reader
-      $hostName = ([Uri]$url).Host
-      Write-Log "Tunnel URL: $url"
-      $reachable = Wait-TunnelReachable $url 45
-      Write-Log "Tunnel reachable: $reachable"
     }
   }
 
