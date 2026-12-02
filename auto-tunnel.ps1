@@ -29,6 +29,64 @@ function Test-Server {
     return ($r.StatusCode -ge 200 -and $r.StatusCode -lt 500)
   } catch { return $false }
 }
+function Wait-TunnelReachable([string]$targetUrl, [int]$seconds) {
+  for ($i = 0; $i -lt $seconds; $i++) {
+    try {
+      $r = Invoke-WebRequest -UseBasicParsing $targetUrl -TimeoutSec 5
+      if ($r.StatusCode -ge 200 -and $r.StatusCode -lt 500) { return $true }
+    } catch { }
+    Start-Sleep -Seconds 1
+  }
+  return $false
+}
+function Start-ServeoTunnel {
+  $ssh = Get-Command ssh.exe -ErrorAction SilentlyContinue
+  if (-not $ssh) {
+    Write-Log "SSH not found; Serveo fallback unavailable"
+    return $null
+  }
+  Write-Log "Falling back to Serveo"
+  $knownHosts = Join-Path $env:TEMP "gridbattle_known_hosts_serveo"
+  for ($attempt = 1; $attempt -le 2; $attempt++) {
+    Remove-Item $cfLog -Force -ErrorAction SilentlyContinue
+    Write-Log ("Starting Serveo over SSH (attempt " + $attempt + "/2)")
+    $sshArgs = '-T -o StrictHostKeyChecking=no -o UserKnownHostsFile="' + $knownHosts + '" -o ServerAliveInterval=30 -R 80:127.0.0.1:3000 serveo.net'
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $env:ComSpec
+    $psi.Arguments = '/d /s /c "' + $ssh.Source + " " + $sshArgs + ' 2>&1"'
+    $psi.WorkingDirectory = $root
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $false
+    $serveo = New-Object System.Diagnostics.Process
+    $serveo.StartInfo = $psi
+    [void]$serveo.Start()
+
+    $foundUrl = $null
+    while (-not $serveo.HasExited) {
+      $line = $serveo.StandardOutput.ReadLine()
+      if ($null -eq $line) { break }
+      try { [System.IO.File]::AppendAllText($cfLog, $line + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false)) } catch { }
+      if ($line -match "https://([a-z0-9][a-z0-9.-]*\.(?:serveousercontent\.com|serveo\.net))") {
+        $foundUrl = $Matches[0]
+        break
+      }
+    }
+    if ($foundUrl) {
+      return [pscustomobject]@{ Url = $foundUrl; Proc = $serveo; Reader = $serveo.StandardOutput }
+    }
+    $tail = ""
+    try { if (Test-Path $cfLog) { $tail = ([System.IO.File]::ReadAllText($cfLog) -split "`r?`n" | Select-Object -Last 3) -join " | " } } catch { }
+    Write-Log ("Serveo attempt " + $attempt + " failed: " + $tail)
+    try {
+      if (-not $serveo.HasExited) { & taskkill.exe /PID $serveo.Id /T /F 2>&1 | Out-Null }
+      $serveo.Dispose()
+    } catch { }
+    if ($attempt -lt 2) { Start-Sleep -Seconds 10 }
+  }
+  return $null
+}
 
 $mutex = [System.Threading.Mutex]::new($false, "Local\GridBattleAutoTunnel")
 if (-not $mutex.WaitOne(0)) {
@@ -36,7 +94,7 @@ if (-not $mutex.WaitOne(0)) {
   exit 0
 }
 
-Write-Log "=== Auto tunnel startup begin (v4) ==="
+Write-Log "=== Auto tunnel startup begin (v5) ==="
 try {
   if (-not (Test-Path $cfPath)) { throw "cloudflared not found: $cfPath" }
   $node = Get-Command node.exe -ErrorAction Stop
@@ -140,67 +198,52 @@ try {
 
   # Serveo fallback for when Cloudflare's quick-tunnel store is rate-limited.
   if (-not $url) {
-    $ssh = Get-Command ssh.exe -ErrorAction SilentlyContinue
-    if ($ssh) {
-      Write-Log "Cloudflare unavailable; falling back to Serveo"
-      $knownHosts = Join-Path $env:TEMP "gridbattle_known_hosts_serveo"
-      for ($attempt = 1; $attempt -le 2; $attempt++) {
-        Remove-Item $cfLog -Force -ErrorAction SilentlyContinue
-        Write-Log ("Starting Serveo over SSH (attempt " + $attempt + "/2)")
-        $sshArgs = '-T -o StrictHostKeyChecking=no -o UserKnownHostsFile="' + $knownHosts + '" -o ServerAliveInterval=30 -R 80:127.0.0.1:3000 serveo.net'
-        $psi = New-Object System.Diagnostics.ProcessStartInfo
-        $psi.FileName = $env:ComSpec
-        $psi.Arguments = '/d /s /c "' + $ssh.Source + " " + $sshArgs + ' 2>&1"'
-        $psi.WorkingDirectory = $root
-        $psi.UseShellExecute = $false
-        $psi.CreateNoWindow = $true
-        $psi.RedirectStandardOutput = $true
-        $psi.RedirectStandardError = $false
-        $serveo = New-Object System.Diagnostics.Process
-        $serveo.StartInfo = $psi
-        [void]$serveo.Start()
-
-        while (-not $serveo.HasExited) {
-          $line = $serveo.StandardOutput.ReadLine()
-          if ($null -eq $line) { break }
-          try { [System.IO.File]::AppendAllText($cfLog, $line + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false)) } catch { }
-          if ($line -match "https://([a-z0-9][a-z0-9.-]*\.(?:serveousercontent\.com|serveo\.net))") {
-            $url = $Matches[0]
-            break
-          }
-        }
-        if ($url) {
-          $tunnelProc = $serveo
-          $tunnelReader = $serveo.StandardOutput
-          break
-        }
-        $tail = ""
-        try { if (Test-Path $cfLog) { $tail = ([System.IO.File]::ReadAllText($cfLog) -split "`r?`n" | Select-Object -Last 3) -join " | " } } catch { }
-        Write-Log ("Serveo attempt " + $attempt + " failed: " + $tail)
-        try {
-          if (-not $serveo.HasExited) { & taskkill.exe /PID $serveo.Id /T /F 2>&1 | Out-Null }
-          $serveo.Dispose()
-        } catch { }
-        if ($attempt -lt 2) { Start-Sleep -Seconds 10 }
-      }
-    } else {
-      Write-Log "SSH not found; Serveo fallback unavailable"
+    $serveo = Start-ServeoTunnel
+    if ($serveo) {
+      $url = $serveo.Url
+      $tunnelProc = $serveo.Proc
+      $tunnelReader = $serveo.Reader
     }
   }
   if (-not $url) { throw "Both Cloudflare and Serveo failed to produce a tunnel URL" }
   $hostName = ([Uri]$url).Host
   Write-Log "Tunnel URL: $url"
 
-  # Wait for the public endpoint (best effort; cloudflared may still be connecting).
-  $reachable = $false
-  for ($i = 0; $i -lt 25; $i++) {
-    try {
-      $r = Invoke-WebRequest -UseBasicParsing $url -TimeoutSec 5
-      if ($r.StatusCode -ge 200 -and $r.StatusCode -lt 500) { $reachable = $true; break }
-    } catch { }
-    Start-Sleep -Seconds 1
-  }
+  # Wait for the public endpoint. Do not publish a tunnel that never connected.
+  $reachable = Wait-TunnelReachable $url 45
   Write-Log "Tunnel reachable: $reachable"
+
+  # A quick tunnel can be provisioned but never connect. In that case discard
+  # it and use Serveo instead of publishing a dead address.
+  if (-not $reachable -and $url -match "trycloudflare\.com") {
+    Write-Log "Cloudflare tunnel did not connect; switching to Serveo"
+    try {
+      if ($tunnelProc -and -not $tunnelProc.HasExited) {
+        & taskkill.exe /PID $tunnelProc.Id /T /F 2>&1 | Out-Null
+      }
+    } catch { }
+    $tunnelProc = $null
+    $tunnelReader = $null
+    $serveo = Start-ServeoTunnel
+    if ($serveo) {
+      $url = $serveo.Url
+      $tunnelProc = $serveo.Proc
+      $tunnelReader = $serveo.Reader
+      $hostName = ([Uri]$url).Host
+      Write-Log "Tunnel URL: $url"
+      $reachable = Wait-TunnelReachable $url 45
+      Write-Log "Tunnel reachable: $reachable"
+    }
+  }
+
+  if (-not $reachable) {
+    try {
+      if ($tunnelProc -and -not $tunnelProc.HasExited) {
+        & taskkill.exe /PID $tunnelProc.Id /T /F 2>&1 | Out-Null
+      }
+    } catch { }
+    throw "Tunnel was created but is not reachable; net.js was left unchanged"
+  }
 
   # Point the static client at this tunnel and bump net.js cache version.
   $netPath = Join-Path $root "net.js"

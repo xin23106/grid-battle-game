@@ -44,10 +44,66 @@ function Get-LatestTunnelUrl {
 }
 
 function Test-PublicUrl([string]$url) {
+  if (-not $url) { return $false }
   try {
     $r = Invoke-WebRequest -UseBasicParsing $url -TimeoutSec 10
     return ($r.StatusCode -ge 200 -and $r.StatusCode -lt 500)
   } catch { return $false }
+}
+
+function Get-AutoProcesses {
+  return @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+    $_.Name -eq "powershell.exe" -and $_.CommandLine -and
+    $_.CommandLine -match "-File\s+.*auto-tunnel\.ps1"
+  })
+}
+
+function Stop-StaleTunnel {
+  $procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+    ($_.Name -eq "powershell.exe" -and $_.CommandLine -and $_.CommandLine -match "-File\s+.*auto-tunnel\.ps1") -or
+    ($_.Name -match "cloudflared" -and $_.CommandLine -and $_.CommandLine -match "--url\s+http://localhost:3000") -or
+    ($_.Name -eq "ssh.exe" -and $_.CommandLine -and $_.CommandLine -match "serveo\.net")
+  })
+  foreach ($p in $procs) {
+    Write-LauncherLog ("Stopping stale process " + $p.ProcessId + " (" + $p.Name + ")")
+    Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+  }
+  if ($procs.Count -gt 0) { Start-Sleep -Seconds 2 }
+}
+
+function Start-AutoTunnel {
+  Write-LauncherLog "Starting auto-tunnel.ps1"
+  Start-Process -FilePath "powershell.exe" `
+    -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", $autoScript) `
+    -WorkingDirectory $root -WindowStyle Hidden
+}
+
+function Wait-ForTunnelReady([long]$startLength, [int]$timeoutSeconds) {
+  $deadline = (Get-Date).AddSeconds($timeoutSeconds)
+  while ((Get-Date) -lt $deadline) {
+    Start-Sleep -Seconds 2
+    $text = ""
+    try { if (Test-Path $autoLog) { $text = [System.IO.File]::ReadAllText($autoLog) } } catch { }
+    if ($text.Length -le $startLength) { continue }
+    $segment = $text.Substring($startLength)
+    if ($segment -match "ERROR:") { return $null }
+    if ($segment -match "Monitoring tunnel") {
+      $latest = Get-LatestTunnelUrl
+      if ($latest) { return $latest }
+      $hostName = Get-NetHost
+      if ($hostName) { return "https://" + $hostName }
+    }
+  }
+  return $null
+}
+
+function Wait-UntilReachable([string]$url, [int]$timeoutSeconds) {
+  $deadline = (Get-Date).AddSeconds($timeoutSeconds)
+  while ((Get-Date) -lt $deadline) {
+    if (Test-PublicUrl $url) { return $true }
+    Start-Sleep -Seconds 1
+  }
+  return $false
 }
 
 function Open-Game([string]$tunnelUrl) {
@@ -58,72 +114,74 @@ function Open-Game([string]$tunnelUrl) {
   Start-Process $url
 }
 
+$mutex = [System.Threading.Mutex]::new($false, "Local\GridBattleOneClick")
+if (-not $mutex.WaitOne(0)) { exit 0 }
+
 try {
-  $autoProcs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-    $_.Name -eq "powershell.exe" -and $_.CommandLine -and
-    $_.CommandLine -match "auto-tunnel\.ps1"
-  })
-  $autoRunning = ($autoProcs.Count -gt 0)
+  $autoProcesses = @(Get-AutoProcesses)
+  $autoRunning = ($autoProcesses.Count -gt 0)
   Write-LauncherLog ("Launcher start; auto-running=" + $autoRunning)
 
-  $tunnelUrl = $null
+  $currentHost = Get-NetHost
+  $currentUrl = if ($currentHost) { "https://" + $currentHost } else { $null }
 
+  # If the currently published tunnel works, open right away.
+  if (Test-PublicUrl $currentUrl) {
+    Write-LauncherLog ("Existing tunnel is healthy: " + $currentUrl)
+    Open-Game $currentUrl
+    return
+  }
+
+  # A tunnel may just be starting. Give it a short grace period.
   if ($autoRunning) {
-    $hostName = Get-NetHost
-    if ($hostName) {
-      $candidate = "https://" + $hostName
-      if (Test-PublicUrl $candidate) { $tunnelUrl = $candidate }
-    }
-    if (-not $tunnelUrl) {
+    for ($i = 0; $i -lt 10; $i++) {
+      Start-Sleep -Seconds 1
       $latest = Get-LatestTunnelUrl
-      if ($latest -and (Test-PublicUrl $latest)) { $tunnelUrl = $latest }
-    }
-  }
-
-  if (-not $tunnelUrl) {
-    $startLength = 0
-    try { if (Test-Path $autoLog) { $startLength = (Get-Item $autoLog).Length } } catch { }
-
-    if (-not $autoRunning) {
-      Write-LauncherLog "Starting auto-tunnel.ps1"
-      Start-Process -FilePath "powershell.exe" `
-        -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", $autoScript) `
-        -WorkingDirectory $root -WindowStyle Hidden
-    } else {
-      Write-LauncherLog "Auto-tunnel process is running; waiting for a tunnel URL"
-    }
-
-    $deadline = (Get-Date).AddSeconds(180)
-    while ((Get-Date) -lt $deadline) {
-      Start-Sleep -Seconds 2
-      $text = ""
-      try { if (Test-Path $autoLog) { $text = [System.IO.File]::ReadAllText($autoLog) } } catch { }
-      $segment = if ($text.Length -gt $startLength) { $text.Substring($startLength) } else { "" }
-      $found = [regex]::Matches($segment, 'Tunnel URL:\s*(https://[^\s]+)')
-      if ($found.Count -gt 0) {
-        $tunnelUrl = $found[$found.Count - 1].Groups[1].Value
-        break
+      if ($latest -and (Test-PublicUrl $latest)) {
+        Write-LauncherLog ("Tunnel became healthy: " + $latest)
+        Open-Game $latest
+        return
       }
-      if ($segment -match "ERROR:") { break }
     }
+    Write-LauncherLog "Auto-tunnel is running but its tunnel is unhealthy; restarting it"
+  } else {
+    Write-LauncherLog "Auto-tunnel is not running; starting a fresh tunnel"
   }
 
-  if (-not $tunnelUrl) {
-    throw "Tunnel startup timed out. Check auto-tunnel.log for details."
+  $startLength = 0
+  try { if (Test-Path $autoLog) { $startLength = (Get-Item $autoLog).Length } } catch { }
+
+  Stop-StaleTunnel
+  Start-AutoTunnel
+  $tunnelUrl = Wait-ForTunnelReady $startLength 200
+
+  if ($tunnelUrl -and (Wait-UntilReachable $tunnelUrl 30)) {
+    Write-LauncherLog ("Tunnel ready: " + $tunnelUrl)
+    Open-Game $tunnelUrl
+    return
   }
 
-  $reachable = $false
-  for ($i = 0; $i -lt 30; $i++) {
-    if (Test-PublicUrl $tunnelUrl) { $reachable = $true; break }
-    Start-Sleep -Seconds 1
-  }
-  if (-not $reachable) {
-    throw "Tunnel was created but is not reachable yet: $tunnelUrl"
+  # One automatic retry covers a quick tunnel that was created but never
+  # actually connected, or a stale Serveo session.
+  Write-LauncherLog "First fresh tunnel did not become reachable; retrying once"
+  $startLength = 0
+  try { if (Test-Path $autoLog) { $startLength = (Get-Item $autoLog).Length } } catch { }
+
+  Stop-StaleTunnel
+  Start-AutoTunnel
+  $tunnelUrl = Wait-ForTunnelReady $startLength 200
+
+  if ($tunnelUrl -and (Wait-UntilReachable $tunnelUrl 45)) {
+    Write-LauncherLog ("Tunnel ready after retry: " + $tunnelUrl)
+    Open-Game $tunnelUrl
+    return
   }
 
-  Write-LauncherLog ("Tunnel ready: " + $tunnelUrl)
-  Open-Game $tunnelUrl
+  throw "Tunnel startup failed twice. Check auto-tunnel.log and one-click-tunnel.log."
 } catch {
   Write-LauncherLog ("ERROR: " + $_.Exception.Message)
   Show-LauncherError ("Unable to open the tunnel." + [Environment]::NewLine + [Environment]::NewLine + $_.Exception.Message + [Environment]::NewLine + [Environment]::NewLine + "Log: " + $launcherLog)
+} finally {
+  try { $mutex.ReleaseMutex() } catch { }
+  try { $mutex.Dispose() } catch { }
 }

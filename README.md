@@ -261,7 +261,7 @@ node server.js             # 默认 ws://0.0.0.0:3000
 4. 把新隧道写入 `net.js`、递增 `index.html` 的 `net.js?v=` 版本号；
 5. 自动提交并推送到 GitHub，让 Pages 使用新地址。
 
-- **一键启动**：双击桌面快捷方式「**一键开联机隧道**」（或项目内 `一键开隧道.vbs`）。隧道已经运行时它会直接打开游戏；隧道没开时会自动启动并等待就绪，然后打开游戏。
+- **一键启动**：双击桌面快捷方式「**一键开联机隧道**」（或项目内 `一键开隧道.vbs`）。隧道健康时直接打开游戏；隧道没开、已失效或进程卡住时，会先停止旧隧道、重启并等待新地址就绪，然后打开游戏。连续点击不会重复启动。
 - 手动启动：`schtasks /Run /TN GridBattleAutoTunnel`
 - 查看状态：`schtasks /Query /TN GridBattleAutoTunnel /V /FO LIST`
 - 日志：`auto-tunnel.log`（启动与推送记录；隧道原始输出：`auto-tunnel-cloudflared.log`）；一键启动日志：`one-click-tunnel.log`
@@ -363,7 +363,7 @@ node server.js             # 默认 ws://0.0.0.0:3000
   - 新增 `auto-tunnel.ps1` / `auto-tunnel.vbs`，并注册 Windows 计划任务 `GridBattleAutoTunnel`。
   - 登录后自动启动游戏服务器与 cloudflared、更新 `net.js` 隧道地址和缓存版本，并提交推送到 GitHub Pages。
   - 复用健康隧道、429 自动重试、推送重试；Cloudflare 连续失败时自动回退到 Serveo（SSH 反向隧道）；运行日志见 `auto-tunnel.log`。
-  - 新增桌面快捷方式「一键开联机隧道」：隧道已开则直接打开游戏，未开则自动启动隧道并等待就绪后打开游戏。
+  - 新增桌面快捷方式「一键开联机隧道」：隧道健康则直接打开游戏；未开或旧隧道失效时会自动清理并重启隧道，等待新地址就绪后打开游戏。带单实例锁，连续点击不会重复开隧道。
 
 - **骑士 / 天道超生命值调整**
   - 骑士与天道超基础生命值由 6 提升至 **7**。
