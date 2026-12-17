@@ -1,0 +1,48 @@
+/* New physical props; keep underlying hit targets and rule-relevant markers intact. */
+.board .relic-art { pointer-events:none; transform:none; filter:none; animation:none; font-size:0; }
+.board .sword-obj.relic-art {
+  position:absolute; inset:5% 12% 8%; z-index:3; display:block; border-radius:12%;
+  background:radial-gradient(ellipse at 50% 76%,#b8dbfb28 0%,transparent 56%);
+}
+.board .sword-obj.relic-art::before, .board .death-cross-layer.relic-art::before {
+  content:""; position:absolute; inset:0; background-repeat:no-repeat; background-position:center; background-size:contain;
+  filter:drop-shadow(0 3px 2px #02050be0) drop-shadow(0 0 5px var(--relic-glow));
+}
+.board .sword-obj.relic-art { --relic-glow:#8ed7ff70; }
+.board .sword-obj.relic-art::before { background-image:url("relic-sword.webp?v=1"); }
+.board .death-cross-layer.relic-art { --relic-glow:#b5f56e7d; inset:10% 17% 11%; z-index:3; opacity:1; text-shadow:none; display:block; }
+.board .death-cross-layer.relic-art .death-cross { font-size:0; display:none; }
+.board .death-cross-layer.relic-art::before { background-image:url("relic-cross.webp?v=1"); }
+.board .death-cross-layer.relic-art::after {
+  content:""; position:absolute; left:16%; right:16%; bottom:4%; height:18%; border:1px solid #a9e96980; border-radius:50%;
+  box-shadow:0 0 7px #9adf6c65,inset 0 0 6px #a085fc44; opacity:.65;
+}
+.board .death-cross-layer.relic-art:not([data-count="1"])::after {
+  content:"×" attr(data-count); left:auto; right:-5%; bottom:0; width:auto; min-width:16px; height:auto;
+  padding:1px 4px; border-radius:6px; font:700 10px/1.2 system-ui,sans-serif; color:#dbffbc; background:#142c1e; opacity:1;
+}
+.board .death-cross-layer.relic-corner { inset:auto auto 15% 3px; width:28%; height:33%; z-index:7; filter:drop-shadow(0 1px 2px #08100f); }
+.board .death-cross-layer.relic-corner::after { bottom:0; }
+.board .relic-cross-cell:not(.sword-cell) { background-image:radial-gradient(ellipse at center,#92dd6021,transparent 70%),linear-gradient(160deg,#ffffff06,#0407132b); }
+.board .sword-cell.relic-present { box-shadow:inset 0 0 0 1px #b2cae886,inset 0 0 19px #abddff23; }
+.board.relic-motion .relic-idle::before { animation:relicIdle calc(3000ms / var(--relic-speed,1)) ease-in-out var(--relic-idle-delay,0ms) infinite; }
+.board.relic-motion .relic-drop.relic-sword::before { animation:relicSwordDrop var(--relic-drop-duration,720ms) cubic-bezier(.3,.8,.35,1) var(--relic-drop-delay,0ms) both; }
+.board.relic-motion .relic-drop.relic-cross::before { animation:relicCrossRise var(--relic-drop-duration,720ms) cubic-bezier(.2,.75,.3,1) var(--relic-drop-delay,0ms) both; }
+.relic-transition { position:absolute; z-index:12; pointer-events:none; --relic-color:#c4e4ff; --relic-shadow:#93c5fd; overflow:visible; }
+.relic-transition.relic-cross { --relic-color:#d7ff9c; --relic-shadow:#9065e8; }
+.relic-impact-ring { position:absolute; inset:16%; border:2px solid var(--relic-color); border-radius:50%; opacity:0; box-shadow:0 0 13px var(--relic-shadow); animation:relicRing var(--relic-duration) ease-out both; }
+.relic-cross .relic-impact-ring { border-style:dashed; }
+.relic-spark { position:absolute; top:50%;left:50%; width:3px;height:10px;border-radius:3px; background:var(--relic-color); box-shadow:0 0 7px var(--relic-shadow);opacity:0; animation:relicSpark var(--relic-duration) ease-out var(--spark-delay,0ms) both; }
+.relic-cross .relic-spark { width:5px;height:5px;border-radius:50%; }
+.relic-fading-art {position:absolute;inset:4% 15%; background:var(--relic-image) center/contain no-repeat;animation:relicSwordRecall var(--relic-duration) cubic-bezier(.25,.6,.25,1) both;}
+.relic-cross .relic-fading-art {animation-name:relicCrossDissolve;}
+@keyframes relicIdle {0%,100%{filter:drop-shadow(0 3px 2px #02050be0) drop-shadow(0 0 3px var(--relic-glow));}50%{filter:drop-shadow(0 3px 2px #02050be0) drop-shadow(0 0 9px var(--relic-glow)) brightness(1.17);}}
+@keyframes relicSwordDrop {0%{opacity:0;transform:translateY(-43%) rotate(-19deg) scale(.8);}22%{opacity:1;}52%{transform:translateY(6%) rotate(5deg) scale(1.1);filter:brightness(1.7) drop-shadow(0 0 10px #c6eaff);}72%{transform:translateY(-5%) rotate(-2deg) scale(.96);}100%{opacity:1;transform:none;}}
+@keyframes relicCrossRise {0%{opacity:0;transform:translateY(29%) scale(.65,.48);filter:blur(5px) brightness(.5);}40%{opacity:.82;transform:translateY(-4%) scale(1.03,1.08);filter:brightness(1.55) drop-shadow(0 0 12px #a9ea65);}70%{transform:translateY(1%) scale(.98);}100%{opacity:1;transform:none;filter:drop-shadow(0 2px 2px #02050b);}}
+@keyframes relicRing {0%{opacity:0;transform:scale(.15);}28%{opacity:.75;transform:scale(.65);}100%{opacity:0;transform:scale(1.7);}}
+@keyframes relicSpark {0%,16%{opacity:0;transform:translate(0,0) scale(.5);}32%{opacity:1;}100%{opacity:0;transform:translate(var(--dx),var(--dy)) scale(.25);}}
+@keyframes relicSwordRecall {0%{opacity:.95;transform:none;filter:drop-shadow(0 0 3px #c8f2ff);}35%{opacity:1;transform:translateY(-16%) scale(1.08);filter:brightness(2) drop-shadow(0 0 12px #b3e7ff);}100%{opacity:0;transform:translateY(-70%) rotate(33deg) scale(.16);filter:brightness(2) blur(2px);}}
+@keyframes relicCrossDissolve {0%{opacity:1;transform:none;}30%{opacity:.9;filter:brightness(1.7) drop-shadow(0 0 14px #b5ff6d);}100%{opacity:0;transform:translateY(13%) scale(.65,.35);filter:blur(6px);}}
+@media(prefers-reduced-motion:reduce){.board .relic-art::before,.relic-transition *{animation:none!important}.relic-transition{display:none}}
+body.reduce-visuals .relic-art::before,body.reduce-visuals .relic-transition * {animation:none!important;}
+body.reduce-visuals .relic-transition {display:none;}
