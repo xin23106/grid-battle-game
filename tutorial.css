@@ -1,0 +1,284 @@
+/* 新手教程界面与棋盘高亮 */
+.tutorial-bar {
+  width: 100%;
+  max-width: 1240px;
+  margin: 0 auto 16px;
+  padding: 14px 18px 15px;
+  border: 1px solid #3b82f6;
+  border-radius: 16px;
+  background: linear-gradient(135deg, rgba(30, 58, 95, .96), rgba(30, 41, 59, .96));
+  box-shadow: 0 10px 34px rgba(2, 6, 23, .35);
+}
+.tutorial-bar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.tutorial-kicker {
+  color: #7dd3fc;
+  font-weight: 800;
+  letter-spacing: 1px;
+  font-size: 14px;
+}
+.tutorial-progress-text {
+  color: #cbd5e1;
+  font-size: 12px;
+}
+.tutorial-progress-track {
+  height: 8px;
+  margin: 9px 0 11px;
+  border-radius: 999px;
+  background: #0f172a;
+  overflow: hidden;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .35);
+}
+#tutorial-progress-fill {
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #38bdf8, #a855f7, #fbbf24);
+  transition: width .35s ease;
+}
+.tutorial-text {
+  color: #e2e8f0;
+  font-size: 14px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.tutorial-text b { color: #fde68a; }
+.tutorial-text code {
+  color: #93c5fd;
+  background: rgba(15, 23, 42, .55);
+  border-radius: 5px;
+  padding: 1px 5px;
+}
+.tut-skill-chip {
+  display: inline-block;
+  margin: 3px 4px 3px 0;
+  padding: 3px 8px;
+  border: 1px solid rgba(168, 85, 247, .55);
+  border-radius: 999px;
+  background: rgba(88, 28, 135, .32);
+  color: #e9d5ff;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.tutorial-hint {
+  min-height: 20px;
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #fca5a5;
+}
+.tutorial-hint:empty { visibility: hidden; }
+.tutorial-hint.warn {
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(127, 29, 29, .34);
+  border: 1px solid rgba(248, 113, 113, .35);
+  color: #fecaca;
+}
+.tutorial-hint.success {
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(22, 101, 52, .28);
+  border: 1px solid rgba(74, 222, 128, .32);
+  color: #bbf7d0;
+}
+.tutorial-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 11px;
+}
+.tutorial-actions .menu-mini,
+.tutorial-actions .menu-primary {
+  width: auto;
+  margin: 0;
+  min-height: 38px;
+  padding: 8px 14px;
+  font-size: 13px;
+}
+.tutorial-actions .menu-primary { flex: 0 1 auto; }
+.tutorial-actions button:disabled { opacity: .45; cursor: not-allowed; }
+
+/* 主菜单入口 */
+.tutorial-menu-btn {
+  background: linear-gradient(135deg, #1d4ed8 0%, #6d28d9 100%) !important;
+  border-color: #60a5fa !important;
+  color: #fff !important;
+  font-weight: 800;
+  box-shadow: 0 8px 24px rgba(59, 130, 246, .18);
+}
+.tutorial-menu-btn:hover {
+  transform: translateY(-2px) scale(1.01);
+  box-shadow: 0 12px 28px rgba(96, 165, 250, .28);
+}
+.tag-tutorial {
+  float: right;
+  margin-left: 8px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .16);
+  color: #e0f2fe;
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: 2px;
+}
+.tutorial-first-hint {
+  margin: -2px 0 10px;
+  padding: 9px 12px;
+  border: 1px dashed rgba(125, 211, 252, .45);
+  border-radius: 10px;
+  background: rgba(14, 116, 144, .16);
+  color: #bae6fd;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.tutorial-first-hint button {
+  display: inline;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: none;
+  color: #fde68a;
+  text-decoration: underline;
+  cursor: pointer;
+  font-size: inherit;
+}
+
+/* 教程入口 / 完成面板 */
+#tutorial-intro { z-index: 70; }
+#tutorial-complete { z-index: 80; }
+.tutorial-intro-card {
+  width: min(94vw, 640px);
+  max-height: 92vh;
+  overflow: auto;
+  padding: 30px 32px;
+}
+.tutorial-intro-card .menu-title { font-size: 26px; }
+.tutorial-intro-card .menu-sub { line-height: 1.6; }
+.tutorial-chapter-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 14px 0 16px;
+}
+.tutorial-chapter-grid > div {
+  padding: 9px 10px;
+  border: 1px solid rgba(148, 163, 184, .23);
+  border-radius: 10px;
+  background: rgba(15, 23, 42, .34);
+  color: #cbd5e1;
+  font-size: 12px;
+}
+.tutorial-chapter-grid b { color: #7dd3fc; margin-right: 5px; }
+.tutorial-intro-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin-top: 12px;
+}
+.tutorial-intro-row .menu-mini { margin: 0; }
+.tutorial-complete-card { max-width: min(92vw, 560px); }
+.tutorial-complete-icon { font-size: 42px; margin-bottom: 8px; }
+.tutorial-complete-card .overlay-title { font-size: 24px; line-height: 1.4; }
+#tutorial-start-battle {
+  background: linear-gradient(180deg, #a855f7, #7e22ce);
+  border-color: #7e22ce;
+  color: #fff;
+  font-weight: 800;
+}
+
+/* 教程模式下隐藏会干扰教学流程的入口，保留棋盘/技能/锦囊 */
+body.tutorial-mode #menu-btn,
+body.tutorial-mode #restart,
+body.tutorial-mode #codex-btn,
+body.tutorial-mode #undo-btn,
+body.tutorial-mode .menu-btn[data-mode="local"],
+body.tutorial-mode #menu {
+  display: none !important;
+}
+body.tutorial-mode .rules { display: none !important; }
+body.tutorial-mode .topbar { margin-bottom: 12px; }
+body.tutorial-mode .tutorial-first-hint { display: none !important; }
+
+/* 棋盘 / 技能 / 锦囊高亮 */
+@keyframes tutPulse {
+  0%, 100% { filter: brightness(1); }
+  50% { filter: brightness(1.18); }
+}
+.board .cell.tutorial-target {
+  outline: 3px solid #fbbf24;
+  outline-offset: -3px;
+  box-shadow: inset 0 0 0 2px rgba(251, 191, 36, .22), 0 0 20px rgba(251, 191, 36, .48);
+  animation: tutPulse 1.35s ease-in-out infinite;
+  z-index: 2;
+}
+.board .cell.tutorial-flank {
+  outline: 3px solid #fb7185;
+  outline-offset: -3px;
+  box-shadow: inset 0 0 0 2px rgba(251, 113, 133, .25), 0 0 20px rgba(251, 113, 133, .45);
+  animation: tutPulse 1.35s ease-in-out infinite;
+  z-index: 2;
+}
+.board .cell.tutorial-protect {
+  outline: 3px solid #38bdf8;
+  outline-offset: -3px;
+  box-shadow: inset 0 0 0 2px rgba(56, 189, 248, .22), 0 0 18px rgba(56, 189, 248, .4);
+  z-index: 2;
+}
+.skill-btn.tutorial-highlight,
+#skip-btn.tutorial-highlight {
+  outline: 3px solid #fbbf24;
+  outline-offset: 2px;
+  box-shadow: 0 0 20px rgba(251, 191, 36, .45);
+  animation: tutPulse 1.35s ease-in-out infinite;
+}
+.talisman-card.tutorial-highlight {
+  border-color: #fbbf24 !important;
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, .35), 0 0 24px rgba(251, 191, 36, .32);
+  animation: tutPulse 1.35s ease-in-out infinite;
+}
+#talisman-btn.tutorial-highlight {
+  outline: 3px solid #fbbf24;
+  outline-offset: 2px;
+  animation: tutPulse 1.35s ease-in-out infinite;
+}
+
+@media (max-width: 760px) {
+  .tutorial-bar {
+    margin-bottom: 12px;
+    padding: 11px 12px 12px;
+    border-radius: 12px;
+  }
+  .tutorial-bar-head { align-items: flex-start; }
+  .tutorial-progress-text { width: 100%; }
+  .tutorial-text { font-size: 13px; line-height: 1.68; }
+  .tutorial-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tutorial-actions button {
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 8px;
+    font-size: 13px;
+  }
+  .tutorial-actions #tutorial-next { grid-column: span 1; }
+  .tutorial-intro-card { padding: 24px 18px; border-radius: 16px; }
+  .tutorial-intro-card .menu-title { font-size: 22px; }
+  .tutorial-chapter-grid { grid-template-columns: 1fr; gap: 6px; }
+  .tutorial-chapter-grid > div { padding: 7px 9px; }
+  .tutorial-intro-row .menu-mini { flex: 1 1 30%; min-height: 42px; }
+  .tutorial-complete-card { padding: 26px 18px; }
+  .tutorial-complete-card .overlay-title { font-size: 19px; }
+  .tutorial-complete-card .restart.big { width: 100%; margin-top: 8px; }
+  body.tutorial-mode .panel-left .log-card { display: none; }
+  body.tutorial-mode .panel-left { order: 2; }
+  body.tutorial-mode .board-wrap { order: 1; }
+}

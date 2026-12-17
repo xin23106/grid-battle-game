@@ -2871,6 +2871,7 @@ function afterAction(actor, isFree, keepOpen) {
 }
 
 function checkVictory() {
+  if (window.GameTutorial && window.GameTutorial.active) return false;
   if (phase !== "battle") return false;
   const p1 = aliveCount(1);
   const p2 = aliveCount(2);
@@ -8683,6 +8684,7 @@ function randomKnockback(t) {
 function onCellClick(r, c) {
   // 表现层保护：刚完成一次行动后的极短输入锁，防止连续点击重复施法/重复攻击（不影响规则与 AI）
   if (Date.now() < inputLockUntil) return;
+  if (window.GameTutorial && window.GameTutorial.beforeClick && window.GameTutorial.beforeClick(r, c) === false) return;
   // 龙胆选点中：只处理选点（该模式只能由己方回合的按钮开启）
   if (dragonMoveUnit) {
     performDragonMove(r, c);
@@ -9479,6 +9481,7 @@ function render() {
   document.body.classList.toggle("reduce-visuals", visualReduce());
   syncDragonChoiceModal();
   syncDivineOfferPanel();
+  if (window.GameTutorial && window.GameTutorial.afterRender) window.GameTutorial.afterRender();
 }
 
 function updateRoster() {
@@ -9766,6 +9769,8 @@ function updateSkillBar() {
   skills.forEach((s, i) => {
     const b = document.createElement("button");
     b.className = "skill-btn";
+    b.dataset.skillIdx = String(i);
+    b.dataset.skillType = s.type || "";
     const isCopied = u.copiedSkill && s === u.copiedSkill;
     const isDivine = u.divineSkill && s === u.divineSkill;
     let label = "【" + s.name + "】" + (isCopied ? "·窃取" : "") + (isDivine ? "·请神" : "");
@@ -10205,7 +10210,7 @@ function updateModeBadge() {
       ? "AI 对战 · " + ({ easy: "简单", normal: "普通", hard: "困难" }[aiDifficulty] || "普通") + " · 电脑=玩家" + aiPlayer
       : gameMode === "online"
       ? "在线对战"
-      : "本地双人";
+      : gameMode === "tutorial" ? "📘 新手教程" : "本地双人";
 }
 function startLocal() {
   gameMode = "local";
@@ -12735,6 +12740,12 @@ window.GameAPI = {
   /* ---- 雷电之主 / 行动预算 测试钩子 ---- */
   get turnActionsLeft() { return turnActionsLeft; },
   get turnActionsMax() { return turnActionsMax; },
+  get turnActionUsed() { return turnActionUsed; },
+  get selectedCell() { return selected ? { r: selected.r, c: selected.c } : null; },
+  setTurnActions(left, used) { turnActionsLeft = left; turnActionUsed = !!used; },
+  skillUsesLeft,
+  unitSkills,
+  isFreeSkill,
   get empowerTurnActive() { return empowerTurnActive; },
   get meteors() { return JSON.parse(JSON.stringify(meteors)); },
   get crosses() { return JSON.parse(JSON.stringify(crosses)); },

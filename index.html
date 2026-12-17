@@ -6,6 +6,7 @@
   <title>英雄战棋 · 夹击战术</title>
   <link rel="stylesheet" href="style.css?v=47" />
   <link rel="stylesheet" href="codex.css?v=4" />
+  <link rel="stylesheet" href="tutorial.css?v=1" />
 </head>
 <body>
   <div class="app">
@@ -20,6 +21,22 @@
         <button id="restart" class="restart">重新开始</button>
       </div>
     </header>
+
+    <section id="tutorial-bar" class="tutorial-bar hidden" aria-live="polite">
+      <div class="tutorial-bar-head">
+        <div class="tutorial-kicker">📘 新手教程</div>
+        <div id="tutorial-progress" class="tutorial-progress-text"></div>
+      </div>
+      <div class="tutorial-progress-track"><div id="tutorial-progress-fill"></div></div>
+      <div id="tutorial-text" class="tutorial-text"></div>
+      <div id="tutorial-hint" class="tutorial-hint"></div>
+      <div class="tutorial-actions">
+        <button id="tutorial-prev" class="menu-mini">上一步</button>
+        <button id="tutorial-next" class="menu-primary">下一步</button>
+        <button id="tutorial-skip-step" class="menu-mini">跳过本步</button>
+        <button id="tutorial-exit-step" class="menu-mini">退出教程</button>
+      </div>
+    </section>
 
     <main class="main">
       <!-- ===== 左栏：回合 / 数量 / 锦囊 / 日志 / 规则 ===== -->
@@ -136,6 +153,10 @@
         <div class="menu-sub">夹击战术 · 双人对战 · 人机对战</div>
 
         <div id="menu-home">
+          <button class="menu-btn tutorial-menu-btn" id="menu-tutorial-open">📘　新手教程 <span class="tag-tutorial">互动教学</span></button>
+          <div id="tutorial-first-hint" class="tutorial-first-hint hidden">
+            第一次玩？<button id="tutorial-hint-open" type="button">用几分钟完成互动新手教程 →</button>
+          </div>
           <button class="menu-btn" data-mode="local">👥　本地双人对战</button>
           <button class="menu-btn" id="menu-ai-open">🤖　AI 人机对战</button>
           <button class="menu-btn" id="menu-online-open">🌐　在线真人对战 <span class="tag-warn">开发中</span></button>
@@ -223,6 +244,45 @@
       </div>
     </div>
 
+    <!-- 新手教程入口 -->
+    <div id="tutorial-intro" class="overlay hidden">
+      <div class="menu-card tutorial-intro-card">
+        <button id="tutorial-intro-close" class="menu-close" title="关闭" aria-label="关闭教程入口">✕</button>
+        <div class="tutorial-kicker">📘 新手教程</div>
+        <div class="menu-title">从第一格开始</div>
+        <div class="menu-sub">8 章互动教学 · 边看边操作 · 独立教学棋盘，不影响正式对局</div>
+        <div class="tutorial-chapter-grid">
+          <div><b>01</b> 认识战场</div>
+          <div><b>02</b> 回合与行动</div>
+          <div><b>03</b> 移动与普通攻击</div>
+          <div><b>04</b> 夹击机制</div>
+          <div><b>05</b> 技能系统</div>
+          <div><b>06</b> 耗步 / 不耗步</div>
+          <div><b>07</b> 锦囊系统</div>
+          <div><b>08</b> 实战演练</div>
+        </div>
+        <button id="tutorial-continue" class="menu-primary hidden">继续教程 <span id="tutorial-progress-label"></span></button>
+        <button id="tutorial-start" class="menu-primary">开始教程</button>
+        <div class="tutorial-intro-row">
+          <button id="tutorial-restart" class="menu-mini">重新开始</button>
+          <button id="tutorial-skip" class="menu-mini">跳过教程</button>
+          <button id="tutorial-exit" class="menu-mini">退出教程</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 新手教程完成 -->
+    <div id="tutorial-complete" class="overlay hidden">
+      <div class="overlay-card tutorial-complete-card">
+        <div class="tutorial-complete-icon">🎉</div>
+        <div class="overlay-title">恭喜你，已经掌握英雄战棋的基本玩法！</div>
+        <div class="overlay-sub">你随时可以从主菜单重新进入新手教程。</div>
+        <button id="tutorial-again" class="restart big">再玩一次教程</button>
+        <button id="tutorial-back-menu" class="restart big">返回主界面</button>
+        <button id="tutorial-start-battle" class="restart big">开始正式对战</button>
+      </div>
+    </div>
+
     <div id="overlay" class="overlay hidden">
       <div class="overlay-card">
         <div id="overlay-title" class="overlay-title">玩家 1 获胜！</div>
@@ -246,8 +306,9 @@
   <script src="bgm.js"></script>
   <script src="battlefx.js?v=40"></script>
   <script src="net.js?v=32"></script>
-  <script src="game.js?v=124"></script>
+  <script src="game.js?v=125"></script>
   <script src="codex.js?v=27"></script>
+  <script src="tutorial.js?v=1"></script>
 </body>
 </html>
 
