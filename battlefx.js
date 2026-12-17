@@ -208,7 +208,55 @@
   /* ---------------- 特效绘制 ---------------- */
   function drawEffect(e, p, t) {
     const c = e.color || "#93c5fd";
+    if (e.kind.startsWith("cinema") && !motionOK()) return;
     switch (e.kind) {
+      case "cinemaFocus": {
+        if(!motionOK())break;
+        const cx=e.x+(e.x2-e.x)*easeOut(p), cy=e.y+(e.y2-e.y)*easeOut(p);
+        const g=ctx.createRadialGradient(cx,cy,e.r*.42,cx,cy,Math.max(W,H)*.72);
+        g.addColorStop(0,"rgba(5,9,18,0)");g.addColorStop(.4,"rgba(5,9,18,0.13)");
+        g.addColorStop(1,"rgba(5,9,18,0.57)");
+        ctx.globalAlpha=Math.sin(Math.PI*p)*.55;ctx.fillStyle=g;ctx.fillRect(0,0,W,H);break;
+      }
+      case "cinemaCharge": {
+        const a=Math.sin(Math.PI*p)*.8,r=e.r*(1.3-.67*p);
+        ctx.translate(e.x,e.y);ctx.globalAlpha=a;ctx.strokeStyle=c;ctx.lineWidth=2;
+        const n=e.family==="storm"?8:6;
+        for(let i=0;i<n;i++){
+          const th=i*Math.PI*2/n+p*1.5;
+          ctx.beginPath();ctx.arc(0,0,r,th,th+.29);ctx.stroke();
+          ctx.beginPath();ctx.moveTo(Math.cos(th)*r*1.5,Math.sin(th)*r*1.5);ctx.lineTo(Math.cos(th)*r*.55,Math.sin(th)*r*.55);ctx.stroke();
+        }
+        ctx.beginPath();ctx.ellipse(0,r*.45,r,r*.36,0,0,2*Math.PI);ctx.stroke();break;
+      }
+      case "cinemaProjectile": {
+        const q=easeOut(p), x=e.x+(e.x2-e.x)*q, y=e.y+(e.y2-e.y)*q;
+        const a=Math.atan2(e.y2-e.y,e.x2-e.x);const len=geo.cell*(e.family==="arrow"?1:.68);
+        ctx.translate(x,y);ctx.rotate(a);ctx.globalAlpha=1-p*.65;
+        const g=ctx.createLinearGradient(-len,0,10,0);g.addColorStop(0,hexA(c,0));g.addColorStop(.72,c);g.addColorStop(1,"#fff8eb");
+        ctx.fillStyle=g;ctx.beginPath();ctx.moveTo(9,0);ctx.quadraticCurveTo(-len*.35,-geo.cell*.20,-len,0);ctx.quadraticCurveTo(-len*.35,geo.cell*.20,9,0);ctx.fill();
+        ctx.fillStyle="#fff9ef";ctx.beginPath();ctx.arc(0,0,Math.max(2,geo.cell*.046),0,2*Math.PI);ctx.fill();break;
+      }
+      case "cinemaBlade": {
+        ctx.translate(e.x,e.y);ctx.rotate(e.angle+p*.65);ctx.globalAlpha=Math.sin(Math.PI*Math.min(1,p*1.4))*.92;
+        const r=e.r*(.7+.55*p);
+        const g=ctx.createLinearGradient(-r,0,r,0);g.addColorStop(0,hexA(c,0));g.addColorStop(.48,c);g.addColorStop(1,"#fff");
+        ctx.fillStyle=g;ctx.beginPath();ctx.moveTo(-r,0);ctx.quadraticCurveTo(0,-r*.86,r,0);ctx.quadraticCurveTo(0,-r*.32,-r,0);ctx.fill();break;
+      }
+      case "cinemaBurst": {
+        const q=e.inward?1-easeOut(p):easeOut(p);const r=Math.max(2,e.r*(.18+.82*q));const a=(1-p)*.8;
+        ctx.translate(e.x,e.y);ctx.globalAlpha=a;ctx.strokeStyle=c;ctx.lineWidth=2.5;
+        const n=/gravity|time|holy|awaken/.test(e.family)?12:8;
+        const g=ctx.createRadialGradient(0,0,0,0,0,r);g.addColorStop(0,hexA(c,.47));g.addColorStop(.55,hexA(c,.1));g.addColorStop(1,hexA(c,0));
+        ctx.fillStyle=g;ctx.beginPath();ctx.arc(0,0,r,0,2*Math.PI);ctx.fill();
+        for(let i=0;i<n;i++){const th=i*2*Math.PI/n+p*(e.family==="time"?-2:1.5); const rr=r*(i%2?.72:1);
+          ctx.beginPath();ctx.moveTo(Math.cos(th)*rr*.45,Math.sin(th)*rr*.45);
+          ctx.quadraticCurveTo(Math.cos(th-.18)*rr*.75,Math.sin(th-.18)*rr*.75,Math.cos(th)*rr,Math.sin(th)*rr);ctx.stroke();
+          ctx.beginPath();ctx.arc(Math.cos(th)*rr,Math.sin(th)*rr,Math.max(1,3*(1-p)),0,2*Math.PI);ctx.fillStyle=c;ctx.fill();
+        }
+        if(/time|gravity|awaken|holy/.test(e.family)){ctx.beginPath();ctx.ellipse(0,0,r,r*.72,p*.5,0,2*Math.PI);ctx.stroke();}
+        break;
+      }
       case "ring": {
         const r = e.r0 + (e.r1 - e.r0) * easeOut(p);
         ctx.globalAlpha = (e.alpha == null ? 0.95 : e.alpha) * (1 - p);
@@ -1164,12 +1212,117 @@
     addMark("impact", r, c, "#cbd5e1", 9000);
   }
 
+  // High-impact skills: phased, board-local cinematics. No rule/timer or input changes.
+  const CINEMATIC = {
+    thunder:"storm", elementThunder:"storm", raikiri:"storm", thunderblade:"storm",
+    dragonbreath:"fire", elementFire:"fire", dragonBreach:"dragon",
+    skyarrow:"arrow", susanoo_arrow:"arrow", susano_arrow:"arrow",
+    dash:"blade", charge:"blade", dragonCharge:"blade", wolfDash:"claw", shadowfang:"claw",
+    duanlang:"water", shuidiao:"water",
+    bloodburst:"blood", soulClear:"blood", soulstealWave:"blood",
+    tianwei:"gravity", shenluo:"gravity", wxt:"gravity", qiankun:"gravity", ziwei:"gravity",
+    riftslash:"time", voidstep:"time", timeBlast:"time",
+    warhammer:"hammer", titanStart:"hammer", metalpierce:"hammer", metaltide:"hammer",
+    dragonAwaken:"awaken", wolfShift:"awaken", susanoo_crow:"awaken", susano_crow:"awaken",
+    fullMoon:"awaken", undeadArmy:"awaken", divinepalm:"holy", holyDomain:"holy",
+    mirrorSummon:"time", mirrorShift:"time", mistdash:"shadow", chase:"shadow",
+    susanoo_dash:"shadow", susano_dash:"shadow", blackflame:"shadow",
+  };
+  function validPos(p) {
+    return p && Number.isInteger(p.r) && Number.isInteger(p.c) && p.r>=0 && p.r<6 && p.c>=0 && p.c<6;
+  }
+  function asPos(p) { return Array.isArray(p) ? {r:p[0],c:p[1]} : p; }
+  function cinematicPose(m, family, c, target, col) {
+    const unit = actor(c);
+    if (!unit || !unit.dataset.uid || unit.dataset.hero !== m.heroId) return;
+    const uid=unit.dataset.uid;
+    const dx=target.c-c.c,dy=target.r-c.r, norm=Math.max(1,Math.hypot(dx,dy));
+    const vx=dx/norm*geo.cell,vy=dy/norm*geo.cell;
+    const tilt=Math.sign(dx||1)*12;
+    const glow="brightness(1.35) drop-shadow(0 0 9px "+col+")";
+    let f, ms=650;
+    const T=(x,y,s,rot=0)=>"translate("+x+"px,"+y+"px) rotate("+rot+"deg) scale("+s+")";
+    if (family==="storm" || family==="hammer") {
+      // The caster launches upward, then slams down. UID tracks their real landing cell.
+      f=[{offset:0,transform:T(0,0,1)},{offset:.2,transform:T(0,5,.92)},
+        {offset:.46,transform:T(0,-geo.cell*.36,1.14,-tilt*.4),filter:glow},
+        {offset:.66,transform:T(0,3,1.24,tilt*.35),filter:glow},
+        {offset:.82,transform:T(0,-4,1.06)},{offset:1,transform:T(0,0,1)}];
+      ms=790;
+    } else if (/blade|claw|shadow/.test(family)) {
+      f=[{offset:0,transform:T(0,0,1)},{offset:.23,transform:T(-vx*.18,-vy*.18,.9,-tilt)},
+        {offset:.48,transform:T(vx*.34,vy*.34,1.18,tilt),filter:glow},
+        {offset:.67,transform:T(vx*.12,vy*.12,1.04,-tilt*.35)},
+        {offset:1,transform:T(0,0,1)}]; ms=540;
+    } else if (/arrow|fire|dragon|water/.test(family)) {
+      f=[{offset:0,transform:T(0,0,1)},{offset:.31,transform:T(-vx*.14,-vy*.14,.94,-tilt*.3)},
+        {offset:.48,transform:T(vx*.14,vy*.14,1.18,tilt*.3),filter:glow},
+        {offset:.75,transform:T(-vx*.05,-vy*.05,1.03)},
+        {offset:1,transform:T(0,0,1)}]; ms=650;
+    } else {
+      f=[{offset:0,transform:T(0,0,1)},{offset:.32,transform:T(0,-8,.98)},
+        {offset:.56,transform:T(0,-geo.cell*.16,1.23),filter:glow},
+        {offset:.82,transform:T(0,-4,1.08)},{offset:1,transform:T(0,0,1)}]; ms=760;
+    }
+    animateActor(c,uid,f,ms);
+  }
+  function cinematicCast(m, c, col) {
+    const family=CINEMATIC[m.type];
+    if(!family || !validPos(c) || !motionOK() || !ctx || !W || !H || m.mode==="fade")return false;
+    const path=Array.isArray(m.path)?m.path.map(asPos).filter(validPos):[];
+    const cells=Array.isArray(m.cells)?m.cells.map(asPos).filter(validPos):[];
+    let target=validPos(m.target)?m.target:validPos(m.to)?m.to:path[path.length-1];
+    if(!validPos(target)&&cells.length) {
+      target=cells.reduce((best,p)=>Math.hypot(p.r-c.r,p.c-c.c)>Math.hypot(best.r-c.r,best.c-c.c)?p:best,c);
+    }
+    if(!validPos(target)) target=c;
+    const x=px(c.c), y=py(c.r), tx=px(target.c),ty=py(target.r), s=geo.cell;
+    const colors={storm:"#b7b7ff",fire:"#ff913e",dragon:m.form==="ice"?"#80ddff":"#ff7338",arrow:"#fbe19c",blade:"#e9efff",claw:"#fb7185",water:"#64d6fe",blood:"#f05275",gravity:"#b9a0ff",time:"#6fe9ef",hammer:"#ffd18d",awaken:col,holy:"#ffe4a0",shadow:"#a68aff"};
+    const color=colors[family]||col, delay=dur(235);
+    // Smooth localized vignette; leave the combat UI and click targets untouched.
+    push({kind:"cinemaFocus",x,y,x2:tx,y2:ty,r:s*1.3,color,dur:720});
+    push({kind:"cinemaCharge",x,y,r:s*.58,color,family,dur:330});
+    cinematicPose(m,family,c,target,color);
+    if (family==="storm") {
+      for(let i=0;i<5;i++){const a=i*Math.PI*2/5;
+        push({kind:"bolt",x:x+Math.cos(a)*s*.58,y:y+Math.sin(a)*s*.58,x2:x,y2:y,color:i%2?"#f7f4ff":color,width:2,dur:260,delay:dur(i*17),seed:i*11});
+      }
+      push({kind:"cinemaProjectile",x,y,x2:tx,y2:ty,color,family,dur:180,delay});
+      push({kind:"bolt",x:tx-s*.27,y:Math.max(0,ty-s*2.6),x2:tx,y2:ty,color:"#e6ebff",width:9,dur:280,delay:dur(350),seed:77});
+      push({kind:"crack",x:tx,y:ty,r:s*.88,color,width:3,dur:560,delay:dur(365),n:8});
+      for(let i=0;i<3;i++)push({kind:"ring",x:tx,y:ty,r0:s*.14,r1:s*(.95+i*.34),color:i?"#b7b7ff":"#fff",width:4-i,dur:500,delay:dur(355+i*48)});
+      spawn(tx,ty,24,{color:"#dcd8ff",type:"line",speed:4.8,life:550,size:2,delay:dur(355)});
+    } else if (/arrow|fire|dragon|water/.test(family)) {
+      push({kind:"cinemaProjectile",x,y,x2:tx,y2:ty,color,family,dur:300,delay:dur(160)});
+      if(family==="fire"||family==="dragon"||family==="water"){
+        const area=cells.length?cells.slice(0,9):[target];
+        area.forEach((p,i)=>push({kind:"cinemaBurst",x:px(p.c),y:py(p.r),r:s*.62,color,family,dur:430,delay:dur(260+i*32)}));
+      } else {
+        push({kind:"cinemaBurst",x:tx,y:ty,r:s*.73,color,family,dur:430,delay:dur(405)});
+      }
+    } else if (/blade|claw|shadow/.test(family)) {
+      const angle=Math.atan2(ty-y,tx-x);
+      for(let i=0;i<3;i++)push({kind:"cinemaBlade",x:x+(tx-x)*(.28+i*.30),y:y+(ty-y)*(.28+i*.30),r:s*.69,angle:angle+Math.PI/2+(i-1)*.5,color,family,dur:350,delay:dur(170+i*65)});
+      push({kind:"cinemaBurst",x:tx,y:ty,r:s*.72,color,family,dur:380,delay:dur(315)});
+    } else {
+      const inward=family==="gravity" && /wxt|qiankun/.test(m.type);
+      push({kind:"cinemaBurst",x:tx,y:ty,r:s*(family==="awaken"?1.12:1.4),color,family,inward,dur:590,delay});
+      if(family==="hammer")push({kind:"crack",x:tx,y:ty,r:s*.9,color,n:9,dur:650,delay:dur(330)});
+      if(family==="holy"||family==="awaken") {
+        push({kind:"beam",x:tx,y:Math.max(0,ty-s*1.7),x2:tx,y2:ty,color,width:9,dur:450,delay:dur(205),flow:false});
+      }
+    }
+    if (family==="storm" || family==="hammer") later(()=>{if(motionOK()) shake(3);},dur(350));
+    return true;
+  }
+
   /* ---------------- 对外：技能演出 ---------------- */
   function cast(m) {
     if (!m) return;
     const col = m.color || heroColor(m.heroId);
     const c = m.caster || {};
-    if(m.caster && motionOK() && !/Fade|End|passive|Guard|Tick|Trigger/i.test(m.type||"")){
+    const staged = cinematicCast(m,c,col);
+    if(!staged && m.caster && motionOK() && !/Fade|End|passive|Guard|Tick|Trigger/i.test(m.type||"")){
       const uid=actor(c)?.dataset.uid;
       if(uid)animateActor(c,uid,[
         {offset:0,transform:"scale(1)"},
@@ -1719,7 +1872,7 @@
         }
         break;
       case "thunder":
-        if (tx != null) {
+        if (tx != null && !staged) {
           // 雷电：落雷 + 焦痕 + 地面电弧，不用通用大光环
           push({ kind: "bolt", x: tx, y: ty - geo.cell * 1.6, x2: tx, y2: ty, color: "#facc15", width: 5, dur: 340, seed: Math.random() * 99 });
           push({ kind: "bolt", x: tx, y: ty - geo.cell * 1.6, x2: tx, y2: ty, color: "#e0f2fe", width: 2, dur: 260, delay: 40, seed: Math.random() * 99 });
@@ -1732,6 +1885,7 @@
             push({ kind: "bolt", x: tx, y: ty, x2: tx + Math.cos(a) * geo.cell * 0.8, y2: ty + Math.sin(a) * geo.cell * 0.8, color: i % 2 ? "#e0f2fe" : "#a78bfa", width: 2.4, dur: dur(260), delay: dur(40 + i * 30), seed: Math.random() * 99 });
           }
         }
+        if (staged && tx != null) addMark("thunder",tg.r,tg.c,"#a78bfa");
         // 施法者周围逸散的电弧
         push({ kind: "crack", x, y, r: geo.cell * 0.42, color: "#a78bfa", dur: 420, n: 5 });
         break;
