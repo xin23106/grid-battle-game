@@ -804,6 +804,73 @@
     }, 0);
   }
 
+
+  // Directional character choreography, rendered after the synchronous board rebuild.
+  const motionJobs = new Set();
+  const motionAnims = new Set();
+  function motionOK(){ return opts.enabled && !opts.reduce &&
+    !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); }
+  function later(fn, delay=0){
+    const id=setTimeout(()=>{motionJobs.delete(id);if(opts.enabled)fn();},delay);
+    motionJobs.add(id);
+  }
+  function actor(pos, uid){
+    const el=uid ? boardEl?.querySelector('.unit[data-uid="'+uid+'"]') :
+      boardEl?.children[pos.r*6+pos.c]?.querySelector(".unit");
+    return el;
+  }
+  function animateActor(pos, uid, frames, duration, delay=0) {
+    if(!motionOK()||!pos)return;
+    later(()=>{
+      const unit=actor(pos,uid);
+      if(!unit||unit.classList.contains("unit-ghost-hidden"))return;
+      const fig=unit.querySelector(".hero-figure-wrap");
+      if(!fig||!fig.animate)return;
+      const cell=unit.parentElement;
+      unit.classList.add("cinematic-unit");cell.classList.add("cinematic-cell");
+      const a=fig.animate(frames,{duration:dur(duration),easing:"linear"});
+      motionAnims.add(a);
+      const done=()=>{motionAnims.delete(a);unit.classList.remove("cinematic-unit");cell.classList.remove("cinematic-cell");};
+      a.onfinish=done;a.oncancel=done;
+    },delay);
+  }
+  let lastStrike=null;
+  function choreograph(m){
+    if(!motionOK())return;
+    const from=m.from,to=m.to,id=m.heroId||"";
+    const a=actor(from);
+    const uid=a?.dataset.uid;
+    if(!uid)return;
+    const dx=(to.c-from.c)*(geo.cell+geo.gx),dy=(to.r-from.r)*(geo.cell+geo.gy);
+    const n=Math.max(1,Math.hypot(dx,dy)), x=dx/n*geo.cell,y=dy/n*geo.cell;
+    const ranged=/mage|ranger|warlock|cleric|thunder|tiandao|jade|metal/.test(id);
+    const heavy=m.flank || /hillking|berserker|xiangyu|guardian|lone/.test(id);
+    const reach=ranged?.16:heavy?.65:.72, tilt=Math.sign(dx||1)*(heavy?12:8);
+    const tr=(f,scale,rot)=>"translate("+x*f+"px,"+y*f+"px) rotate("+rot+"deg) scale("+scale+")";
+    animateActor(from,uid,[
+      {offset:0,transform:tr(0,1,0)},
+      {offset:.19,transform:tr(-.16,.94,-tilt),easing:"cubic-bezier(.4,0,.8,.6)"},
+      {offset:.38,transform:tr(reach,heavy?1.24:1.15,tilt),filter:"brightness(1.6) drop-shadow(0 0 8px "+(m.color||"#fff")+")"},
+      {offset:.51,transform:tr(reach*.88,1.05,tilt*.6)},
+      {offset:.76,transform:tr(.10,1,-tilt*.25)},
+      {offset:1,transform:tr(0,1,0)}
+    ],heavy?420:360);
+    lastStrike={x:to.c,y:to.r,dx:x,dy:y,t:now()};
+  }
+  function impactMotion(m) {
+    if(!motionOK())return;
+    const recent=lastStrike&&now()-lastStrike.t<160&&lastStrike.x===m.c&&lastStrike.y===m.r;
+    const x=recent?lastStrike.dx:geo.cell*.2,y=recent?lastStrike.dy:0;
+    const heavy=(m.amount||1)>=3||m.kind==="flank";
+    const amt=heavy?.28:.18;
+    animateActor(m,m.uid,[
+      {offset:0,transform:"translate(0,0) scale(1)"},
+      {offset:.14,transform:"translate("+x*amt+"px,"+y*amt+"px) scale(.96,1.08)",filter:"brightness(1.85) drop-shadow(0 0 10px #ff9c73)"},
+      {offset:.43,transform:"translate("+(-x*.05)+"px,"+(-y*.05)+"px) scale(1.05,.94)"},
+      {offset:1,transform:"translate(0,0) scale(1)"}
+    ],heavy?420:320,recent?100:20);
+  }
+
   function attack(m) {
     if (!m || !m.from || !m.to) return;
     const x0 = px(m.from.c), y0 = py(m.from.r);
@@ -811,6 +878,7 @@
     const ang = Math.atan2(y1 - y0, x1 - x0);
     const col = m.color || "#e2e8f0";
     const strong = !!m.flank;
+    choreograph(m);
     const id = m.heroId || "";
     /* 每个英雄有自己的“出手语言”：重击宽而慢、快攻细而急 */
     const heavy = /^(berserker|xiangyu|guardian|knight|jade|huamulan)$/.test(id);
@@ -865,7 +933,15 @@
     const style = hitStyle(m.heroId);
     const big = (m.amount || 1) >= 3;
     const k = big ? 1.25 : (m.amount || 1) >= 2 ? 1.1 : 0.95;
+    impactMotion(m);
     unitReact(m.uid, "fx-hit");
+    const force=(m.amount||1)>=3||m.kind==="flank";
+    const delay=lastStrike&&now()-lastStrike.t<120&&lastStrike.x===m.c&&lastStrike.y===m.r?105:0;
+    push({kind:"ring",x,y,r0:geo.cell*.13,r1:geo.cell*(force?.94:.58),color:force?"#ffca73":col,width:force?5:2.7,dur:force?540:360,delay,alpha:.92});
+    spawn(x,y,force?28:13,{color:force?"#ffdc98":"#fff5de",type:"line",speed:force?5.7:3.4,life:force?490:310,size:force?2.3:1.5,delay,grav:.045});
+    if(force){push({kind:"crack",x,y,r:geo.cell*.64,color:col,dur:570,delay,n:7});
+      later(()=>shake(5),delay);}
+
 
     // 极短的落点底光（保证“打中了”可读，但不做成通用大光环）
     push({ kind: "wave", x, y, r1: geo.cell * 0.34 * k, color: col, dur: 200, alpha: 0.5 });
@@ -1093,6 +1169,16 @@
     if (!m) return;
     const col = m.color || heroColor(m.heroId);
     const c = m.caster || {};
+    if(m.caster && motionOK() && !/Fade|End|passive|Guard|Tick|Trigger/i.test(m.type||"")){
+      const uid=actor(c)?.dataset.uid;
+      if(uid)animateActor(c,uid,[
+        {offset:0,transform:"scale(1)"},
+        {offset:.25,transform:"translateY(-7px) scale(.91)",filter:"brightness(.9)"},
+        {offset:.55,transform:"translateY(-12px) scale(1.21)",filter:"brightness(1.6) drop-shadow(0 0 12px "+col+")"},
+        {offset:.8,transform:"translateY(2px) scale(1.06)"},
+        {offset:1,transform:"scale(1)"}
+      ],520);
+    }
     const x = px(c.c || 0), y = py(c.r || 0);
     // 蓄力
     push({ kind: "rune", x, y, r: geo.cell * 0.46, color: col, sides: 6, dur: 420 });
@@ -2875,6 +2961,8 @@
   }
 
   function clear() {
+    for(const id of motionJobs)clearTimeout(id);motionJobs.clear();
+    for(const a of motionAnims)a.cancel();motionAnims.clear();lastStrike=null;
     effects.length = 0; particles.length = 0; marks.length = 0;
     if (ctx) ctx.clearRect(0, 0, W, H);
     if (bannerEl) bannerEl.classList.remove("show");

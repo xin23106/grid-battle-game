@@ -1,0 +1,7 @@
+/* Keep health/name fixed while the original character artwork travels through the arena. */
+.board .cell.cinematic-cell { z-index: 7; }
+.board .unit.cinematic-unit { overflow: visible; }
+.board .unit.cinematic-unit .hero-figure-wrap { position: absolute; z-index: 9; will-change: transform, filter; }
+@media (prefers-reduced-motion: reduce) {
+  .board .unit.cinematic-unit .hero-figure-wrap { animation: none !important; }
+}

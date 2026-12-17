@@ -283,6 +283,90 @@
     tone(Object.assign({ wave: "sine", f0: 200, f1: 1200, attack: 0.02 }, o));
   }
 
+
+  /* Original, procedurally recorded foley bank: distinct transient materials,
+     a randomized strike position, and short resonant tails. No downloaded assets. */
+  const Foley = new Map();
+  function family(hero, type) {
+    const id = String(hero || "") + " " + String(type || "");
+    if (/thunder|lightning|eagle|susanoo|raikiri|electric/i.test(id)) return "electric";
+    if (/water|cang|duanlang|frost|freeze/i.test(id)) return "water";
+    if (/fire|flame|longren|dragon|meteor|burn/i.test(id)) return "fire";
+    if (/heal|cleric|shield|guardian|revive|holy/i.test(id)) return "crystal";
+    if (/hillking|xiangyu|berserker|lone|titan|smash|knockback/i.test(id)) return "stone";
+    if (/mage|warlock|timewalker|tiandao|mirror|jade|soul|space|void|vampire|raven/i.test(id)) return "arcane";
+    return "steel";
+  }
+  function foleySample(material, phase, variant) {
+    const key = material+":"+phase+":"+variant;
+    if (Foley.has(key)) return Foley.get(key);
+    const sr=ctx.sampleRate, length=phase==="swing" ? .21 : phase==="cast" ? .64 : material==="stone" ? .43 : .34;
+    const b=ctx.createBuffer(1, Math.ceil(sr*length), sr), a=b.getChannelData(0);
+    let lo=0, mid=0, prev=0, seed=(variant+1)*931+material.charCodeAt(0)*107;
+    const rand=()=>{seed=(Math.imul(seed,1664525)+1013904223)|0;return seed/2147483648;};
+    const modes={steel:[680,1187,1921,2713,4211],stone:[79,137,231,417],electric:[93,183,347,1291],water:[182,314,537,893],fire:[65,121,209,489],crystal:[554,831,1110,1664,2230],arcane:[147,219,331,495,743]}[material];
+    const spread=.93+variant*.047;
+    for(let i=0;i<a.length;i++){
+      const t=i/sr, q=t/length, white=rand();
+      lo+=.024*(white-lo); mid+=.19*(white-mid);
+      const high=white-mid, grit=mid-lo;
+      let y=0;
+      if(phase==="swing"){
+        const env=Math.pow(Math.sin(Math.PI*q),2)*Math.exp(-q*.9);
+        y=env*(material==="stone" ? lo*2.5+grit*.35 : material==="water" ? grit*.9+lo : high*(.26+q*.5)+grit*.7);
+      } else {
+        const cast=phase==="cast";
+        const attack=cast? .045:.002;
+        const envelope=Math.min(1,t/attack)*Math.exp(-t/(cast?.25:.065));
+        const body=Math.exp(-t/(material==="stone"?.15:.095));
+        if(material==="steel"||material==="crystal"){
+          for(let j=0;j<modes.length;j++){const f=modes[j]*spread; y+=Math.sin(2*Math.PI*f*t)*Math.exp(-t/(.12/(1+j*.26)))/(j+2);}
+          y+=high*.42*Math.exp(-t/.018)+grit*.18*body;
+        } else if(material==="stone"){
+          y=Math.sin(2*Math.PI*(98*t+22*(1-Math.exp(-t*14)) / 14))*body*.75+lo*2.9*body+grit*.7*Math.exp(-t/.048);
+        } else if(material==="electric"){
+          const crack=Math.pow(Math.max(0,Math.sin(t*1450+variant)),8);
+          y=(high*.8+grit*.5)*crack*envelope + Math.sin(2*Math.PI*(104*t+11*Math.sin(t*8)))*.24*body;
+        } else if(material==="water"){
+          y=(grit*.9+lo*.9)*envelope;
+          for(let j=0;j<3;j++){const u=t-j*.022;if(u>0)y+=Math.sin(2*Math.PI*(modes[j]*u+170*u*u))*Math.exp(-u/.035)*.19;}
+        } else if(material==="fire"){
+          y=(lo*2.3+grit*.85+high*.16)*envelope + high*Math.pow(Math.max(0,rand()),10)*.17*body;
+        } else {
+          for(let j=0;j<modes.length;j++)y+=Math.sin(2*Math.PI*modes[j]*spread*t+1.8*Math.sin(2*Math.PI*(j+2)*t))*envelope/(j+3);
+          y+=grit*.16*body;
+        }
+        if(cast)y*=Math.min(1,t/.048)*(.6+.4*Math.sin(Math.PI*q));
+      }
+      const fade=Math.min(1,(1-q)*12);
+      a[i]=Math.tanh(y*.95)*fade;
+    }
+    Foley.set(key,b);return b;
+  }
+  function texture(o){
+    const source=ctx.createBufferSource(), g=ctx.createGain();
+    const bank=window.COMBAT_AUDIO_BANK;
+    const variant=pickVariant("foley:"+o.material+":"+o.phase,bank?3:4);
+    const key=o.material+":"+o.phase+":"+variant;
+    let sample=Foley.get("studio:"+key);
+    if(!sample && bank && bank.samples[key]){
+      const raw=atob(bank.samples[key]);
+      sample=ctx.createBuffer(1,raw.length/2,bank.rate);
+      const data=sample.getChannelData(0);
+      for(let i=0;i<data.length;i++){
+        const v=raw.charCodeAt(i*2)|(raw.charCodeAt(i*2+1)<<8);
+        data[i]=(v>=32768?v-65536:v)/32768;
+      }
+      Foley.set("studio:"+key,sample);
+    }
+    source.buffer=sample||foleySample(o.material,o.phase,variant);
+    source.playbackRate.value=.94+Math.random()*.12;
+    g.gain.value=(o.peak||.25)*duck();
+    source.connect(g);g.connect(outNode(o.bus||busSfx,o.pan));
+    source.start(o.at);track(source.buffer.duration+.18);
+  }
+  function F(L,material,phase,at,peak,pan){L.push({k:"foley",material,phase,at,peak,pan});}
+
   /* ---------------- 层构造（先入队，再统一调度） ---------------- */
   function T(L, o) { L.push(Object.assign({ k: "tone" }, o)); }
   function N(L, o) { L.push(Object.assign({ k: "noise" }, o)); }
@@ -308,37 +392,18 @@
 
   /* ---------------- 配方：普通战斗 ---------------- */
   function recipeAttack(h, o, L) {
-    const v = pickVariant("attack", 5);
-    const heavy = !!o.heavy;
-    const air = h.air * (heavy ? 0.7 : 1.15);
-    const at = 0;
-    // 破风（每变体不同滤波与时长）
-    const w = [0.09, 0.11, 0.08, 0.13, 0.07][v];
-    N(L, { at, dur: w, bp: air, q: 0.9 + v * 0.12, sweepTo: air * (0.5 - v * 0.03), peak: heavy ? 0.16 : 0.11, attack: 0.004 });
-    // 主体
-    T(L, { at: at + 0.005, dur: 0.08 + v * 0.008, wave: h.wave, f0: h.base * (1.2 + v * 0.05), f1: h.base * 0.82, peak: heavy ? 0.10 : 0.055, attack: 0.004 });
-    if (heavy) {
-      HP(L, { at, dur: 0.16, f0: 120, f1: 48, peak: 0.20 });
-      N(L, { at, dur: 0.10, lp: 700, peak: 0.10 });
-    } else if (v === 1 || v === 3) {
-      M(L, { at: at + 0.01, base: h.base * 2.2, dur: 0.10, peak: 0.05 * (0.3 + h.metal), partials: [1, 2.9, 5.1] });
-    }
-    if (v === 4) N(L, { at: at + 0.05, dur: 0.06, bp: air * 1.4, q: 1.6, peak: 0.05 });
+    const m=family(o.hero), heavy=o.heavy || m==="stone";
+    F(L,m,"swing",0,heavy?.52:.39,h.pan);
+    if(m==="steel") N(L,{at:.025,dur:.11,bp:4200,q:.8,sweepTo:1100,peak:.045});
+    if(m==="electric") F(L,m,"hit",.035,.19,h.pan);
+    if(m==="arcane"||m==="crystal") T(L,{at:.025,dur:.16,f0:h.base*.7,f1:h.base*1.4,peak:.035,wave:"sine"});
   }
-
   function recipeHit(h, o, L) {
-    const heavy = !!o.heavy || (o.amount || 1) >= 3;
-    const n = heavy ? 3 : 5;
-    const v = pickVariant("hit", n);
-    const at = 0;
-    const f1 = heavy ? [38, 44, 33][v] : [62, 54, 72, 48, 66][v];
-    const lp = heavy ? [620, 520, 700][v] : [1100, 880, 1380, 760, 1220][v];
-    const f0 = heavy ? [118, 126, 110][v] : [170, 158, 182, 150, 176][v];
-    HP(L, { at, dur: heavy ? 0.24 : 0.10, f0, f1, peak: heavy ? 0.34 : 0.18 });
-    N(L, { at, dur: heavy ? 0.16 : 0.07, lp, peak: heavy ? 0.16 : 0.09, attack: 0.003 });
-    if (h.metal > 0.18) M(L, { at: at + 0.004, base: h.base * (1.7 + v * 0.09), dur: heavy ? 0.22 : 0.12, peak: 0.06 * h.metal, partials: [1, 2.4, 4.7] });
-    if (v === 2) N(L, { at: at + 0.02, dur: 0.05, bp: h.air, q: 2.4, peak: 0.06 });
-    if (v === 4) T(L, { at, dur: 0.07, wave: h.wave, f0: h.base * 1.6, f1: h.base * 0.9, peak: 0.045 });
+    const m=family(o.hero), heavy=!!o.heavy || (o.amount||1)>=3;
+    F(L,m,"hit",0,heavy?.82:.65,h.pan);
+    HP(L,{at:.005,dur:heavy?.24:.12,f0:heavy?115:160,f1:heavy?38:64,peak:heavy?.28:.13});
+    if(m==="steel") F(L,"stone","hit",.012,heavy?.19:.09,h.pan);
+    if(heavy) F(L,m,"hit",.065,.16,-h.pan);
   }
 
   function recipeHurt(h, o, L) {
@@ -876,6 +941,7 @@
         else if (layer.k === "noise") noise(layer);
         else if (layer.k === "metal") metal(layer);
         else if (layer.k === "thump") thump(layer);
+        else if (layer.k === "foley") texture(layer);
       } catch (e) { /* 单层失败不影响其它层 */ }
     }
   }
@@ -1074,6 +1140,12 @@
         break;
       default: break;
     }
+    if (/^(flank|shieldHit|shieldBreak|death|knockback|dodge)$/.test(event)) {
+      const material=event.startsWith("shield")?"crystal":event==="knockback"||event==="death"?"stone":family(o.hero);
+      F(L,material,event==="dodge"?"swing":"hit",event==="flank"?.045:0,event==="death"?.38:.29,h.pan);
+      // Keep noisy material and bass, reduce buzzy oscillator layers.
+      L.forEach(x=>{if(x.k==="tone" && (x.wave==="square"||x.wave==="sawtooth"))x.peak*=.36;});
+    }
     return L;
   }
 
@@ -1106,6 +1178,9 @@
     if (!canPlay(event)) return false;
     const layers = buildLayers(event, o || {});
     if (!layers.length) return false;
+    const delayed = /^(hit|skillHit|shieldHit|shieldBreak|hurt|dodge|death)$/.test(event) &&
+      lastAt.attack != null && performance.now()-lastAt.attack<100;
+    if(delayed) layers.forEach(x=>{x.at=(x.at||0)+.105;});
     render(layers, busSfx);
     log.push({ event, hero: (o && o.hero) || "", at: Date.now() });
     if (log.length > 300) log.shift();
@@ -1223,6 +1298,10 @@
         const h = H(o.hero);
         const L = [];
         recipeSkill(type, h, o, L);
+        const material=family(o.hero,type);
+        F(L,material,"cast",0,.72,h.pan);
+        if(!window.COMBAT_AUDIO_BANK) F(L,material,"hit",.18,.26,-h.pan);
+        L.forEach(x=>{if(x.k!=="foley") x.peak*=window.COMBAT_AUDIO_BANK?.45:.72;});
         if (!L.length) return false;
         render(L, busSkill);
         log.push({ event: "skill:" + type, hero: o.hero || "", stage: o.stage || 0, at: Date.now() });
