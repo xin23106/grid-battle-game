@@ -1,0 +1,11 @@
+.hero-rendered-sprite { display:block; position:relative; width:100%; height:100%; pointer-events:none; isolation:isolate; }
+.hero-rendered-sprite > .hero-sprite-image { display:block; width:100%; height:100%; object-fit:contain; object-position:center bottom; user-select:none; filter:drop-shadow(0 2px 2px #0009); }
+.hero-rendered-sprite > .hero-sprite-fallback { display:none; position:absolute; inset:0; }
+.hero-rendered-sprite.sprite-failed > .hero-sprite-image { display:none; }
+.hero-rendered-sprite.sprite-failed > .hero-sprite-fallback { display:block; }
+.board .hero-figure-wrap:has(.hero-rendered-sprite) { left:1%; right:1%; top:-5%; bottom:21%; }
+.hero-art-premium .hero-art-img { object-position:center bottom; }
+.hero-art-premium.mini .hero-art-img, .hero-art-premium.hc-portrait .hero-art-img { object-fit:contain; object-position:center top; }
+.cx-card-art:has(.hero-art-premium), .cx-detail-art:has(.hero-art-premium) { background-image: radial-gradient(ellipse at 50% 55%,color-mix(in srgb,var(--cx1,#a8b6dc) 22%,transparent),transparent 67%); }
+.cx-card-art .hero-art-premium .hero-art-img, .cx-detail-art .hero-art-premium .hero-art-img { filter:drop-shadow(0 8px 10px #0008); }
+@media(prefers-reduced-motion:reduce) { .hero-rendered-sprite { animation:none!important; } }
