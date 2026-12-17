@@ -6163,6 +6163,10 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
       if (stage === 0 && plan.hit) {
         a.wolfDashStage = 1;
         a.wolfDashAnchor = { r: plan.hit.r, c: plan.hit.c, uid: plan.hit.unit ? plan.hit.unit.uid : null };
+        // 第一段命中距离 2 的敌人时，狼王会先落到中间的格子；必须把
+        // selected 同步到落点，否则 computeSkillTargets 会从旧格（已空）
+        // 计算，误判为“没有可用的第二段方向”，直接把二段清掉。
+        selected = { r: plan.dest.r, c: plan.dest.c };
         skillTargets = [];
         dashOptions = [];
         computeSkillTargets();

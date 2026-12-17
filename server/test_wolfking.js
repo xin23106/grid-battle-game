@@ -190,6 +190,22 @@ assert.strictEqual(DEFS.wolfking.hp, 5);
   assert.strictEqual(s.board[4][3].hp, 5, "第二段不能伤害作为踏板的敌人");
 }
 
+/* 6e. 第一段命中距离 2 的敌人：仍必须进入第二段（选中落点后不能丢失） */
+{
+  let s = state();
+  put(s, "wolfking", 1, 4, 0);
+  put(s, "berserker", 2, 4, 2);
+  put(s, "mage", 2, 3, 2);
+  s = action(s, 1, { type: "skill", from: { r: 4, c: 0 }, idx: 0 }); // 转换
+  s = action(s, 1, { type: "skill", from: { r: 4, c: 0 }, idx: 1, to: { r: 4, c: 2 }, wolfStage: 0 });
+  let w = at(s, "wolfking", 1);
+  assert.deepStrictEqual(R.findPos(s, w), { r: 4, c: 1 }, "第一段应落在目标前一格");
+  assert.strictEqual(w.wolfDashStage, 1, "命中距离 2 的敌人后应进入第二段");
+  s = action(s, 1, { type: "skill", from: R.findPos(s, w), idx: 1, to: { r: 3, c: 2 }, wolfStage: 1 });
+  assert.strictEqual(s.board[3][2].hp, 4, "第二段应命中十字架上的另一名敌人");
+  assert.strictEqual(s.board[4][2].hp, 5, "作为踏板的第一段敌人不受第二段伤害");
+}
+
 /* 6b. 第一段没撞到敌人：只移动到终点，不触发第二段 */
 {
   let s = state();
