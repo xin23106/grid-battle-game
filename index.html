@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="tutorial.css?v=1" />
   <link rel="stylesheet" href="arena-ui.css?v=1" />
   <link rel="stylesheet" href="combat-motion.css?v=1" />
+  <link rel="stylesheet" href="battle-polish.css?v=1" />
 </head>
 <body>
   <div class="app">
@@ -60,6 +61,11 @@
             <span class="score-name">玩家 2 英雄</span>
             <span id="p2-count" class="score-count">3</span>
           </div>
+          <div id="battle-overview" class="battle-overview" hidden>
+            <div class="battle-overview-label" title="根据棋盘显示的棋子生命值合计；镜像等特殊状态以棋盘表象为准。">棋盘生命值</div>
+            <div class="team-health" data-side="1"><span class="team-name">蓝方</span><div class="team-track"><div class="team-fill"></div></div><span class="team-hp">—</span><span class="team-shield"></span></div>
+            <div class="team-health" data-side="2"><span class="team-name">红方</span><div class="team-track"><div class="team-fill"></div></div><span class="team-hp">—</span><span class="team-shield"></span></div>
+          </div>
           <div id="ready-row" class="ready-row hidden">
             <span id="ready-p1" class="ready-tag">玩家1 未准备</span>
             <span id="ready-p2" class="ready-tag">玩家2 未准备</span>
@@ -98,6 +104,7 @@
           <span><i class="lg atk"></i>可攻击</span>
           <span><i class="lg skill"></i>技能范围</span>
           <span><i class="lg sword">🗡</i>剑刃</span>
+          <button id="board-coordinates" class="board-coordinate-btn" aria-pressed="false">坐标</button><span id="selected-coordinate"></span>
         </div>
       </div>
 
@@ -126,6 +133,8 @@
         </div>
         <div class="log-card">
           <div class="log-title">战斗日志</div>
+          <div class="log-tools"><input id="log-search" type="search" placeholder="搜索英雄 / 技能" aria-label="筛选战斗日志"><button id="copy-battle-log" type="button">复制</button></div>
+          <div id="log-filter-result" class="log-filter-result" aria-live="polite"></div>
           <div id="log" class="log"></div>
         </div>
 
@@ -222,6 +231,14 @@
           <div class="menu-row"><span class="menu-label">主音量</span><input type="range" id="set-master" min="0" max="100" value="85"></div>
           <div class="menu-row"><label><input type="checkbox" id="set-skill-sfx" checked> 技能音效</label></div>
           <div class="menu-row"><button id="set-sfx-test" class="menu-mini">试听音效</button></div>
+          <div class="combat-audition">
+            <div class="combat-audition-title">独立试听技能音效</div>
+            <div class="combat-audition-buttons" id="combat-audition-buttons">
+              <button type="button" data-audition="steel">剑刃</button><button type="button" data-audition="heavy">重击</button><button type="button" data-audition="thunder">雷电</button>
+              <button type="button" data-audition="fire">龙炎</button><button type="button" data-audition="water">水浪</button><button type="button" data-audition="shield">破盾</button>
+            </div>
+            <span id="combat-audition-status" aria-live="polite"></span>
+          </div>
           <div class="menu-row"><button id="set-sfx-reset" class="menu-mini">恢复默认音效</button></div>
           <div class="menu-row"><span class="muted" id="sfx-state">音效开启</span></div>
 
@@ -313,6 +330,7 @@
   <script src="game.js?v=126"></script>
   <script src="codex.js?v=27"></script>
   <script src="tutorial.js?v=1"></script>
+  <script src="battle-polish.js?v=1"></script>
 </body>
 </html>
 
