@@ -247,6 +247,12 @@ function isTarget(list, r, c) {
 /* ---------------- 阿修罗·锻剑：棋盘上的“剑刃”物体 ---------------- */
 /* 剑刃是类似墙体的特殊物体：占据一格、阻挡移动、不可被攻击。
    只有阿修罗移动到该格时才会回收。 */
+// Visual reactions never affect combat resolution or queued counterattacks.
+function reactionFx(type, heroId, caster, target, extra) {
+  if (!caster || !window.BFX || !window.BFX.cast) return;
+  try { window.BFX.cast({ type, heroId, caster, target, ...extra }); }
+  catch (err) { console.warn("Reaction animation", type, err); }
+}
 function isSword(cell) {
   return !!cell && cell.sword === true;
 }
@@ -1948,6 +1954,7 @@ function endTimeStop(target) {
     if (!findPos(target)) break;
     if (eff.kind === "guixiong") {
       const victims = (eff.victimUids || []).map(findUnitByUid).filter((v) => v && findPos(v));
+      reactionFx("retaliate","xiangyu",findPos(target),null,{cells:victims.map(v=>findPos(v)).filter(Boolean)});
       let hit = 0;
       for (const v of victims) {
         applyDamage(v, eff.damage || 2, "skill", target);
@@ -2278,6 +2285,7 @@ function guixiongVictims(u) {
 function guixiongCounter(u, readyVictims) {
   if (!u || !findPos(u)) return 0;
   const victims = readyVictims || guixiongVictims(u);
+  reactionFx("retaliate","xiangyu",findPos(u),null,{cells:victims.map(v=>findPos(v)).filter(Boolean)});
   let hit = 0;
   for (const t of victims) {
     if (!findPos(t)) continue;
@@ -4141,6 +4149,7 @@ function moveHero(r, c) {
   board[fr][fc] = null;
   setFace(u, Math.sign(r - fr), Math.sign(c - fc));
   if (picked) {
+    reactionFx("reclaim","asura",{r,c});
     addLog("⚔ " + label(u) + " 回收了一把剑（携带 " + u.swords + " 把）。");
     if (window.SFX) window.SFX.play("swordPickup", { hero: "asura" });
   }
@@ -4431,6 +4440,7 @@ function applyDamage(target, amount, kind, source, opts) {
 
   // 金属狂潮：受到的伤害减半（只在此处结算一次；之后仍可被护盾/闪避等正常处理）
   if (dmg > 0 && target.metalTide > 0) {
+    reactionFx("metalGuard","metal",pos);
     const beforeHalf = dmg;
     dmg = dmg * 0.5;
     addLog("🛡 金属狂潮：" + label(target) + " 受到的伤害减半（" + beforeHalf + " → " + dmg + "）。");
@@ -4477,6 +4487,7 @@ function applyDamage(target, amount, kind, source, opts) {
   if (!opts.skipProtection && dmg > 0 && tryDestinyBond(target, dmg, kind, source)) return 0;
   // 孤胆侠·霸体：首次致命伤害 → 锁血到 1（每局一次，规则层判定，非致命伤害不消耗）
   if (dmg > 0 && target.hp - dmg <= 0 && hasPassiveEffect(target, "lone", "孤胆") && hasSuperArmor(target) && !target.lockUsed) {
+    reactionFx("ironWill","lone",pos);
     target.lockUsed = true;
     dmg = Math.max(0, target.hp - 1);
     addLog("🛡 孤胆侠·霸体：抵挡本次致命伤害，生命锁定为 1 点（本局一次）。");
@@ -4493,12 +4504,14 @@ function applyDamage(target, amount, kind, source, opts) {
       dodged = true;
       dmg = 0;
       addLog("🐉 龙魂：龙人闪避了本次伤害（0 点）。");
+      reactionFx("evadeDragon","longren",pos);
       grantDragonMove(target);
     }
   }
   // 西楚霸王·鬼雄：首次致命伤害 → 锁血到 1（每局一次），随后反击九宫格内敌人并进入绝境强化
   let guixiongTriggered = false;
   if (dmg > 0 && target.hp - dmg <= 0 && hasPassiveEffect(target, "xiangyu", "鬼雄") && !target.guixiongUsed) {
+    reactionFx("lastStand","xiangyu",pos);
     target.guixiongUsed = true;
     guixiongTriggered = true;
     dmg = Math.max(0, target.hp - 1);
@@ -4506,8 +4519,11 @@ function applyDamage(target, amount, kind, source, opts) {
     if (window.SFX) window.SFX.play("buffUp", { hero: "xiangyu" });
     if (pos) fx.push({ r: pos.r, c: pos.c, text: "鬼雄!", kind: "skill" });
   }
+  const furyBefore = dmg > 0 ? berserkerStage(target) : 0;
   const hpBeforeSoul = target.hp;
   if (dmg > 0) target.hp -= dmg;
+  if (dmg > 0 && target.hp > 0 && berserkerStage(target) > furyBefore)
+    reactionFx("rage","berserker",pos,null,{stage:berserkerStage(target)});
   if (target.hp > 0) checkDragonAwakening(target);
   // 灵魂烙印：把本次实际损失的生命记录为灵魂债务（最多 3 点）。
   if (dmg > 0 && target.statuses && target.statuses.soulMark && target.statuses.soulMark.turns > 0) {
@@ -4727,6 +4743,10 @@ function normalAttack(attacker, target) {
   if (res.flank && window.SFX) window.SFX.play("flank", { hero: attacker.heroId });
   // 表现层：突进 + 挥击轨迹（近战手感；不改变结算）
   if (window.BFX && atkBefore && tgtBefore) {
+    if (res.assassin) reactionFx("execute","assassin",tgtBefore);
+    if (res.guixiong) reactionFx("desperate","xiangyu",atkBefore,tgtBefore);
+    if (res.berserker) reactionFx("rageStrike","berserker",atkBefore,tgtBefore,{stage:berserkerStage(attacker)});
+    if (isLoneActive(attacker)) reactionFx("loneStrike","lone",atkBefore,tgtBefore);
     window.BFX.attack({
       from: atkBefore, to: tgtBefore, flank: !!res.flank,
       color: window.BFX.heroColor(attacker.heroId), heroId: attacker.heroId,
@@ -6656,7 +6676,7 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
       }
       const dashDmg = s.damage + attackerBonus(a); // 剑圣伤害 + 猛攻令/孤胆
       const fr = computeDashPath(a, r, c, opt.dir[0], opt.dir[1], 3); // 按实际路径重新判定
-      if (window.BFX) window.BFX.cast({ type: "dash", heroId: a.heroId, caster: { r, c }, from: { r, c }, to: fr.dest || { r, c } });
+      if (window.BFX) window.BFX.cast({ type: "dash", heroId: a.heroId, caster: { r, c }, from: { r, c }, target: fr.hits.at(-1) || fr.dest, to: fr.dest || { r, c } });
       let hitCount = 0;
       for (const h of fr.hits) {
         const t = board[h.r][h.c];
@@ -6678,6 +6698,7 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
           if (isSword(board[rr][cc]) && hasSwordPassive(a)) {
             a.swords = (a.swords || 0) + 1;
             board[rr][cc] = null;
+            reactionFx("reclaim","asura",{r:rr,c:cc},dest);
             pickedCount++;
           }
         }
@@ -11858,6 +11879,7 @@ function bfxSnapshot(st) {
         r, c, hp: u.hp, shield: u.shield || 0, frozen: u.frozen || 0,
         heroId: u.heroId, player: u.player,
         grab: !!(u.statuses && u.statuses.grab && u.statuses.grab.turns > 0),
+        lockUsed: !!u.lockUsed, guixiongUsed: !!u.guixiongUsed, fury: u.heroId==="berserker" ? berserkerStage(u) : 0,
         empower: (u.empowerTurns || 0) > 0,
         uses: (u.usesLeft == null ? "" : u.usesLeft) + "|" + (u.usesArr ? u.usesArr.join(",") : ""),
       });
@@ -11923,6 +11945,9 @@ function bfxOnlineDerive(prev, next, st, ctx) {
       if (window.SFX) window.SFX.play("revive", { hero: n.heroId });
       continue;
     }
+    if (!p.lockUsed && n.lockUsed) reactionFx("ironWill","lone",n);
+    if (!p.guixiongUsed && n.guixiongUsed) reactionFx("lastStand","xiangyu",n);
+    if (n.fury>p.fury) reactionFx("rage","berserker",n,null,{stage:n.fury});
     const hpDrop = Math.max(0, p.hp - n.hp);
     const shDrop = Math.max(0, p.shield - n.shield);
     if (p.r !== n.r || p.c !== n.c) {
