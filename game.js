@@ -2434,6 +2434,7 @@ function undoStep() {
 }
 
 function init() {
+  if (window.BoardScenes) window.BoardScenes.next();
   board = [];
   clearVisualFx();
   for (let r = 0; r < SIZE; r++) {
@@ -12211,6 +12212,7 @@ window.onNetJoined = () => {
   history = [];
 };
 window.onNetStart = () => {
+  if (window.BoardScenes) window.BoardScenes.next();
   hideMenu();
   readyRow.classList.remove("hidden");
   updateModeBadge();

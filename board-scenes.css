@@ -1,0 +1,176 @@
+/* 随机场景棋盘：仅改变表现层，不参与格子判定 */
+.board-wrap {
+  --scene-accent: #7dd3fc;
+  --scene-accent-2: #818cf8;
+  --scene-glow: rgba(56, 189, 248, .18);
+  --scene-panel: rgba(7, 18, 35, .92);
+  --scene-grid: rgba(148, 163, 184, .12);
+  isolation: isolate;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 28%, var(--scene-glow), transparent 58%),
+    linear-gradient(155deg, color-mix(in srgb, var(--scene-panel) 88%, #fff 4%), var(--scene-panel));
+  border-color: color-mix(in srgb, var(--scene-accent) 34%, rgba(148,163,184,.28));
+  box-shadow:
+    0 22px 60px rgba(0, 0, 0, .5),
+    inset 0 1px 0 rgba(255,255,255,.07),
+    inset 0 0 46px color-mix(in srgb, var(--scene-accent) 10%, transparent);
+  transition: background .55s ease, border-color .55s ease, box-shadow .55s ease;
+}
+
+.board-wrap::before,
+.board-wrap::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+.board-wrap::before {
+  opacity: .78;
+  background:
+    repeating-linear-gradient(120deg, transparent 0 23px, color-mix(in srgb, var(--scene-accent) 8%, transparent) 24px 25px, transparent 26px 48px),
+    radial-gradient(circle at 14% 18%, color-mix(in srgb, var(--scene-accent) 20%, transparent) 0 1px, transparent 2px),
+    radial-gradient(circle at 82% 68%, color-mix(in srgb, var(--scene-accent-2) 28%, transparent) 0 1px, transparent 2px);
+  background-size: auto, 42px 42px, 57px 57px;
+  animation: sceneDrift 18s linear infinite;
+}
+.board-wrap::after {
+  inset: 22px 18px 54px;
+  border: 1px solid color-mix(in srgb, var(--scene-accent) 25%, transparent);
+  border-radius: 15px;
+  box-shadow: inset 0 0 34px rgba(0,0,0,.4), 0 0 24px color-mix(in srgb, var(--scene-accent) 9%, transparent);
+}
+.board-wrap > * { position: relative; z-index: 1; }
+
+.board-wrap .board {
+  padding: 7px;
+  margin: -7px;
+  border-radius: 15px;
+  background:
+    linear-gradient(var(--scene-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--scene-grid) 1px, transparent 1px),
+    radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--scene-accent) 12%, transparent), rgba(2,6,23,.28) 68%);
+  background-size: 18px 18px, 18px 18px, auto;
+  box-shadow: inset 0 0 32px rgba(0,0,0,.48), 0 0 22px color-mix(in srgb, var(--scene-accent) 10%, transparent);
+}
+.board-wrap .cell {
+  border-color: color-mix(in srgb, var(--scene-accent) 16%, rgba(148,163,184,.11));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.035), inset 0 -10px 20px rgba(0,0,0,.13);
+  backdrop-filter: blur(1px);
+}
+.board-wrap .cell.territory-p1 { background-color: color-mix(in srgb, #3b82f6 10%, var(--scene-panel) 7%); }
+.board-wrap .cell.territory-p2 { background-color: color-mix(in srgb, #ef4444 10%, var(--scene-panel) 7%); }
+.board-wrap .side-tag {
+  font-weight: 800;
+  text-shadow: 0 0 12px currentColor, 0 2px 4px rgba(0,0,0,.7);
+}
+
+/* 1 · 星渊遗迹 */
+.board-wrap.scene-starfall {
+  --scene-accent: #67e8f9; --scene-accent-2: #a78bfa;
+  --scene-glow: rgba(124, 58, 237, .22); --scene-panel: rgba(6, 12, 34, .96);
+  --scene-grid: rgba(103, 232, 249, .09);
+}
+.board-wrap.scene-starfall::before {
+  background:
+    radial-gradient(circle at 16% 24%, #fff 0 1px, transparent 2px),
+    radial-gradient(circle at 74% 18%, #c4b5fd 0 1px, transparent 2px),
+    radial-gradient(circle at 48% 78%, #67e8f9 0 1px, transparent 2px),
+    conic-gradient(from 25deg at 50% 50%, transparent, rgba(124,58,237,.11), transparent 28%);
+  background-size: 43px 47px, 61px 59px, 79px 73px, auto;
+}
+
+/* 2 · 熔火圣殿 */
+.board-wrap.scene-ember {
+  --scene-accent: #fb923c; --scene-accent-2: #facc15;
+  --scene-glow: rgba(239, 68, 68, .23); --scene-panel: rgba(34, 10, 7, .96);
+  --scene-grid: rgba(251, 146, 60, .10);
+}
+.board-wrap.scene-ember::before {
+  background:
+    repeating-linear-gradient(135deg, transparent 0 32px, rgba(251,146,60,.10) 33px, transparent 35px 68px),
+    radial-gradient(ellipse at 50% 108%, rgba(239,68,68,.38), transparent 57%),
+    radial-gradient(circle, rgba(253,186,116,.8) 0 1px, transparent 2px);
+  background-size: auto, auto, 48px 64px;
+  animation-duration: 9s;
+}
+
+/* 3 · 翡翠天庭 */
+.board-wrap.scene-jade {
+  --scene-accent: #6ee7b7; --scene-accent-2: #fde68a;
+  --scene-glow: rgba(16, 185, 129, .20); --scene-panel: rgba(5, 29, 27, .96);
+  --scene-grid: rgba(110, 231, 183, .10);
+}
+.board-wrap.scene-jade::before {
+  background:
+    radial-gradient(ellipse at 18% 22%, rgba(253,230,138,.13), transparent 22%),
+    repeating-radial-gradient(ellipse at 50% 120%, transparent 0 31px, rgba(110,231,183,.08) 32px 34px, transparent 36px 58px),
+    linear-gradient(115deg, transparent 40%, rgba(255,255,255,.045) 50%, transparent 60%);
+}
+
+/* 4 · 霜月雪原 */
+.board-wrap.scene-frost {
+  --scene-accent: #bae6fd; --scene-accent-2: #60a5fa;
+  --scene-glow: rgba(125, 211, 252, .22); --scene-panel: rgba(8, 25, 45, .96);
+  --scene-grid: rgba(186, 230, 253, .12);
+}
+.board-wrap.scene-frost::before {
+  background:
+    linear-gradient(125deg, transparent 42%, rgba(255,255,255,.07) 43%, transparent 45%),
+    linear-gradient(55deg, transparent 46%, rgba(125,211,252,.08) 47%, transparent 49%),
+    radial-gradient(circle, rgba(255,255,255,.75) 0 1px, transparent 2px);
+  background-size: 76px 76px, 92px 92px, 39px 47px;
+  animation-duration: 13s;
+}
+
+/* 5 · 幽冥战场 */
+.board-wrap.scene-nether {
+  --scene-accent: #c084fc; --scene-accent-2: #4ade80;
+  --scene-glow: rgba(147, 51, 234, .23); --scene-panel: rgba(18, 7, 30, .97);
+  --scene-grid: rgba(192, 132, 252, .10);
+}
+.board-wrap.scene-nether::before {
+  background:
+    radial-gradient(ellipse at 18% 85%, rgba(74,222,128,.13), transparent 28%),
+    radial-gradient(ellipse at 82% 18%, rgba(192,132,252,.17), transparent 31%),
+    repeating-linear-gradient(70deg, transparent 0 35px, rgba(192,132,252,.07) 36px 37px, transparent 39px 70px);
+}
+
+.scene-announcer {
+  position: absolute;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%) scale(.88);
+  z-index: 50;
+  min-width: 170px;
+  padding: 10px 24px 11px;
+  text-align: center;
+  pointer-events: none;
+  color: #f8fafc;
+  font-weight: 900;
+  letter-spacing: 3px;
+  border: 1px solid color-mix(in srgb, var(--scene-accent) 62%, #fff 12%);
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, rgba(2,6,23,.90) 17% 83%, transparent);
+  box-shadow: 0 0 28px color-mix(in srgb, var(--scene-accent) 32%, transparent);
+  text-shadow: 0 0 12px var(--scene-accent);
+  opacity: 0;
+}
+.scene-announcer.show { animation: sceneReveal 1.9s ease both; }
+.scene-announcer small { display: block; margin-bottom: 2px; color: var(--scene-accent); font-size: 9px; letter-spacing: 5px; }
+
+@keyframes sceneReveal {
+  0% { opacity: 0; transform: translate(-50%,-50%) scale(.82); filter: blur(5px); }
+  20%, 72% { opacity: 1; transform: translate(-50%,-50%) scale(1); filter: blur(0); }
+  100% { opacity: 0; transform: translate(-50%,-55%) scale(1.04); }
+}
+@keyframes sceneDrift { to { background-position: 48px 0, 42px 42px, -57px 57px; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .board-wrap::before { animation: none; }
+  .scene-announcer.show { animation-duration: .25s; }
+}
+@media (max-width: 720px) {
+  .board-wrap::after { inset: 22px 13px 50px; }
+  .scene-announcer { min-width: 145px; padding-inline: 18px; font-size: 13px; }
+}
