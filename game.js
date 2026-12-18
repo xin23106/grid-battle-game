@@ -3926,7 +3926,7 @@ function computeSkillTargets() {
         const plan = susanoPullPlan(u, r, c, dr, dc);
         if (!plan) continue;
         skillTargets.push([plan.from.r, plan.from.c]);
-        dashOptions.push({ kind: "susano-pull", dir: [dr, dc], path: [[plan.from.r, plan.from.c], [plan.landing.r, plan.landing.c]] });
+        dashOptions.push({ kind: "susano-pull", dir: [dr, dc], path: plan.landing ? [[plan.from.r, plan.from.c], [plan.landing.r, plan.landing.c]] : [[plan.from.r, plan.from.c]] });
       }
       break;
     }
@@ -5447,30 +5447,28 @@ function susanoDashPlan(u, r, c, dr, dc) {
   const hit = isUnit(first) && first.player !== u.player ? first : null;
   return { first: { r: r1, c: c1 }, second: { r: r2, c: c2 }, target: hit };
 }
-/* 雷鸣：相邻敌人 + 身后第二格为空 */
+/* 雷鸣：相邻敌人合法即可命中；击退落点独立判定。 */
 function susanoPullPlan(u, r, c, dr, dc) {
   const r1 = r + dr, c1 = c + dc, r2 = r + dr * 2, c2 = c + dc * 2;
-  if (!inBounds(r1, c1) || !inBounds(r2, c2)) return null;
+  if (!inBounds(r1, c1)) return null;
   const t = unitAt(r1, c1);
-  if (!t || t.player === u.player || hiddenFrom(t, u.player)) return null;
-  if (board[r2][c2]) return null;
-  return { target: t, from: { r: r1, c: c1 }, landing: { r: r2, c: c2 } };
+  if (!isUnit(t) || t.player === u.player || hiddenFrom(t, u.player)) return null;
+  const landing = inBounds(r2, c2) && !board[r2][c2] ? { r: r2, c: c2 } : null;
+  return { target: t, from: { r: r1, c: c1 }, landing };
 }
-/* 须佐箭：返回 pull / explode / null */
+/* 须佐箭：第二格被英雄占据时仍爆炸；第一格有敌人且第二格为地形/边界时在第一格爆炸。 */
 function susanoArrowPlan(u, r, c, dr, dc) {
   const r1 = r + dr, c1 = c + dc, r2 = r + dr * 2, c2 = c + dc * 2;
-  if (!inBounds(r1, c1) || !inBounds(r2, c2)) return null;
-  const first = board[r1][c1], second = board[r2][c2];
-  if (isPillar(first) || isSword(first)) return null;
-  if (isPillar(second) || isSword(second)) return null;
-  if (isUnit(first)) {
-    // 第一格有英雄：友军 / 无法拉走时阻挡；只有「敌人 + 第二格空」可牵引后爆炸
-    if (first.player === u.player) return null;
-    if (second) return null;
-    return { mode: "pull", first: { r: r1, c: c1 }, second: { r: r2, c: c2 }, target: first };
-  }
-  // 第一格为空：第二格为空或英雄都可在第二格爆炸
-  return { mode: "explode", first: { r: r1, c: c1 }, second: { r: r2, c: c2 } };
+  if (!inBounds(r1, c1)) return null;
+  const first = board[r1][c1], hit = unitAt(r1, c1);
+  const secondIn = inBounds(r2, c2), second = secondIn ? board[r2][c2] : null;
+  const firstPos = { r: r1, c: c1 }, secondPos = { r: r2, c: c2 };
+  if (first && !isUnit(hit)) return null;
+  if (hit && hit.player === u.player) return null;
+  const blocked = !secondIn || (second && !isUnit(unitAt(r2, c2)));
+  if (blocked) return hit ? { mode: "blocked", first: firstPos, second: firstPos, target: hit } : null;
+  if (hit) return { mode: second ? "blocked" : "pull", first: firstPos, second: secondPos, target: hit };
+  return { mode: "explode", first: firstPos, second: secondPos };
 }
 
 /* ============================ 杨戬：逆转乾坤 ============================ */
@@ -7088,7 +7086,7 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
       }
       const plan = susanoPullPlan(a, r, c, dr, dc);
       if (!plan) {
-        addLog("雷鸣：目标身后第二格被占据或越界，无法释放（不消耗次数与行动）。");
+        addLog("雷鸣：请选择合法相邻敌人。");
         render();
         return;
       }
@@ -7102,6 +7100,8 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
           addLog("🛡 " + label(t) + " 处于无敌形态，未被拉动。");
         } else if (hasSuperArmor(t)) {
           addLog("🛡 霸体：" + label(t) + " 抵抗了雷鸣的抓取，未被拉动（伤害已结算）。");
+        } else if (!plan.landing || board[plan.landing.r][plan.landing.c]) {
+          addLog("⚡ 雷鸣：目标身后受阻，仅结算伤害，停留原位。");
         } else if (isTitan(t) && !canTitanFit(t, plan.landing.r, plan.landing.c, false)) {
           addLog("🛡 " + label(t) + " 的 2×2 体型无法被完全拉入该格，停留原位。");
         } else {
@@ -7132,6 +7132,7 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
       addLog("🏹 " + label(a) + " 化身为须佐形态，向【" + faceName(a) + "】射出【须佐箭】。");
       if (window.BFX) window.BFX.cast({ type: "susano_arrow", heroId: a.heroId, caster: { r, c }, dir: [dr, dc], first: plan.first, second: plan.second, mode: plan.mode });
       const center = plan.second;
+      if (plan.mode === "blocked") addLog("🏹 须佐箭：目标无法被牵引，仍正常引爆。");
       if (plan.mode === "pull" && findPos(plan.target)) {
         if (isFormImmune(plan.target)) {
           addLog("🛡 " + label(plan.target) + " 处于无敌形态，未被牵引。");
@@ -7146,9 +7147,9 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
         }
       }
       // 3×3 爆炸
-      const victims = cellsAround3(center.r, center.c)
+      const victims = [...new Set(cellsAround3(center.r, center.c)
         .map(([rr, cc]) => unitAt(rr, cc))
-        .filter((v) => v && v !== a && v.player !== a.player);
+        .filter((v) => isUnit(v) && v !== a && v.player !== a.player))];
       victims.sort((x, y) => { const px = findPos(x), py = findPos(y); return (px.r - py.r) || (px.c - py.c); });
       let hit = 0;
       for (const v of victims) {
@@ -7809,50 +7810,24 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
         render();
         return;
       }
-      if (stage === 0) {
-        // 第一段·引力汇聚：拉到【正前方两格】
-        const lr = r + dr * 2, lc = c + dc * 2;
-        if (!inBounds(lr, lc) || (board[lr][lc] && board[lr][lc] !== wt)) {
-          addLog("万象天引·第一段：正前方两格被占据或越界，无法执行（不消耗行动/次数）。");
-          render();
-          return;
-        }
-        const from = findPos(wt);
-        if (window.BFX) window.BFX.cast({ type: "wxt", heroId: a.heroId, caster: { r, c }, target: { r: lr, c: lc }, stage: 0 });
-        if (!isFormImmune(wt) && (from.r !== lr || from.c !== lc)) {
-          board[lr][lc] = wt;
-          board[from.r][from.c] = null;
-        }
-        applyDamage(wt, s.damage + attackerBonus(a), "skill", a);
-        a.wxtStage = 1; // 进入第二段
-        fx.push({ r: lr, c: lc, text: "引力", kind: "skill" });
-        addLog("🌀 " + label(a) + " 释放【" + s.name + "·第一段·引力汇聚】，将 " + label(wt) + " 拉到正前方两格 (" +
-          (lr + 1) + "," + (lc + 1) + ") 并造成 " + (s.damage + attackerBonus(a)) + " 点伤害（第二段待执行，可跨回合）。");
-      } else {
-        // 第二段·万象引渡：抓到【正前方一格】+ 抓取 1 回合
-        const lr = r + dr, lc = c + dc;
-        if (!inBounds(lr, lc) || (board[lr][lc] && board[lr][lc] !== wt)) {
-          addLog("万象天引·第二段：正前方格被占据或越界，无法执行（不消耗行动/次数）。");
-          render();
-          return;
-        }
-        const from = findPos(wt);
-        if (window.BFX) window.BFX.cast({ type: "wxt", heroId: a.heroId, caster: { r, c }, target: { r: lr, c: lc }, stage: 1 });
-        if (!isFormImmune(wt) && (from.r !== lr || from.c !== lc)) {
-          board[lr][lc] = wt;
-          board[from.r][from.c] = null;
-        }
-        applyDamage(wt, s.damage + attackerBonus(a), "skill", a);
-        let grabbed = false;
-        if (findPos(wt)) {
-          applyNegativeStatus(wt, "grab", { damage: 0, turns: 1, label: "万象天引·抓取", from: { r, c } });
-          grabbed = true;
-        }
-        a.wxtStage = 2; // 进入第三段
-        fx.push({ r: lr, c: lc, text: "引渡", kind: "skill" });
-        addLog("🌀 " + label(a) + " 释放【" + s.name + "·第二段·万象引渡】，将 " + label(wt) + " 抓到正前方一格 (" +
-          (lr + 1) + "," + (lc + 1) + ") 并造成 " + (s.damage + attackerBonus(a)) + " 点伤害" + (grabbed ? "，施加【抓取 1 回合】" : "（目标已阵亡，不施加抓取）") + "（第三段待执行，可跨回合）。");
-      }
+      // 第一/二段：强制牵引和伤害分开，受阻时原地结算。
+      const distance = stage === 0 ? 2 : 1;
+      const lr = r + dr * distance, lc = c + dc * distance;
+      const from = findPos(wt);
+      const canPull = inBounds(lr, lc) && (!board[lr][lc] || unitAt(lr, lc) === wt)
+        && !isFormImmune(wt) && !hasSuperArmor(wt)
+        && (!isTitan(wt) || canTitanFit(wt, lr, lc, false));
+      if (canPull && (from.r !== lr || from.c !== lc)) relocateUnitOnBoard(wt, lr, lc);
+      const impact = findPos(wt);
+      if (window.BFX) window.BFX.cast({ type: "wxt", heroId: a.heroId, caster: { r, c }, target: impact, stage });
+      applyDamage(wt, s.damage + attackerBonus(a), "skill", a);
+      const grabbed = stage === 1 && findPos(wt)
+        ? applyNegativeStatus(wt, "grab", { damage: 0, turns: 1, label: "万象天引·抓取", from: { r, c } }).applied : false;
+      a.wxtStage = stage + 1;
+      fx.push({ r: impact.r, c: impact.c, text: stage === 0 ? "引力" : "引渡", kind: "skill" });
+      addLog("🌀 " + label(a) + " 释放【" + s.name + (stage === 0 ? "·第一段·引力汇聚" : "·第二段·万象引渡") +
+        "】，" + label(wt) + (canPull ? "牵引至 (" + (lr + 1) + "," + (lc + 1) + ")" : "牵引受阻或免疫，停留原位") +
+        "，结算 " + (s.damage + attackerBonus(a)) + " 点伤害" + (grabbed ? "，施加【抓取 1 回合】" : "") + "（下一段待执行）。");
       break;
     }
   }
@@ -11205,10 +11180,7 @@ function aiEnumerate() {
         if (wstage === 0 && sl !== Infinity && sl <= 0) return; // 整套次数已用尽
         const dirs = wstage === 2 ? [[0, 0]] : DIRS;
         for (const [dr, dc] of dirs) {
-          let landOk = true;
-          if (wstage === 0) { const lr = pos.r + dr * 2, lc = pos.c + dc * 2; landOk = inBounds(lr, lc) && !board[lr][lc]; }
-          else if (wstage === 1) { const lr = pos.r + dr, lc = pos.c + dc; landOk = inBounds(lr, lc) && !board[lr][lc]; }
-          if (!landOk) continue;
+          // 牵引落点受阻不影响伤害，仍枚举范围内敌人。
           for (const [rr, cc] of wxtStageTargets(u, pos.r, pos.c, dr, dc, wstage)) {
             const e = board[rr][cc];
             if (!e || e.sword || e.player === u.player || hiddenFrom(e, u.player)) continue;
@@ -11466,7 +11438,7 @@ function aiEnumerate() {
           const plan = susanoPullPlan(u, pos.r, pos.c, dr, dc);
           if (!plan) continue;
           let sc = w.dmgW * s.damage + (plan.target.hp <= s.damage ? w.killW : 0) + 8;
-          sc += dangerAt(plan.landing.r, plan.landing.c, u) * (w.riskW / 30); // 把敌人拉到危险位置
+          if (plan.landing) sc += dangerAt(plan.landing.r, plan.landing.c, u) * (w.riskW / 30); // 把敌人拉到危险位置
           acts.push({ type: "skill", u, pos, target: { r: plan.from.r, c: plan.from.c }, skillIdx: si, score: sc * w.skillW });
         }
         return;
