@@ -41,7 +41,12 @@
   border-radius: 15px;
   box-shadow: inset 0 0 34px rgba(0,0,0,.4), 0 0 24px color-mix(in srgb, var(--scene-accent) 9%, transparent);
 }
-.board-wrap > * { position: relative; z-index: 1; }
+/* Only layout content sits above scenery. Combat overlays use board offsets. */
+.board-wrap > .board,
+.board-wrap > .legend { position: relative; z-index: 1; }
+.board-wrap > .side-tag { z-index: 2; }
+.board-wrap > .bfx-canvas { position: absolute; z-index: 8; pointer-events: none; }
+.board-wrap > .bfx-banner { position: absolute; z-index: 9; pointer-events: none; }
 
 .board-wrap .board {
   padding: 7px;
