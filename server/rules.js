@@ -13,10 +13,9 @@ const DIRS = [[-1, 0], [1, 0], [0, -1], [0, 1]];
 const inB = (r, c) => r >= 0 && r < SIZE && c >= 0 && c < SIZE;
 const SUMMON_DEFS = {
   minion: { id: "minion", name: "小亡灵", icon: "💀", hp: 2, tag: "亡灵召唤物", sfx: "undead", skill: null },
-  jade_soldier: { id: "jade_soldier", name: "翡翠士兵", icon: "🟢", hp: 2, tag: "第三方单位", skill: null },
   nether_lord: { id: "nether_lord", name: "幽冥领主", icon: "👹", hp: 4, tag: "中立领主", skill: null },
 };
-const BATTLE_SCENES = ["starfall", "ember", "jade", "frost", "nether"];
+const BATTLE_SCENES = ["starfall", "ember", "frost", "nether"];
 const heroDef = (id) => HEROES.find((h) => h.id === id) || SUMMON_DEFS[id] || null;
 const talDef = (id) => TALISMANS.find((t) => t.id === id) || null;
 const drawTalismanId = () => TALISMANS[Math.floor(Math.random() * TALISMANS.length)].id;
@@ -1534,7 +1533,7 @@ function sceneSampleS(list,n) {
 }
 function sceneNeutralS(s,kind,hp,cell) {
   if(!cell||s.board[cell.r][cell.c]) return null;
-  const u={uid:s.unitSeq++,heroId:kind,player:0,hp,maxHp:hp,shield:0,shieldLayers:[],frozen:0,statuses:{},skillTurnUsed:{},usesLeft:0,usesArr:[],swords:0,neutral:true,neutralKind:kind,neutralNoFlank:true,active:kind==="jade_soldier",targetUid:0};
+  const u={uid:s.unitSeq++,heroId:kind,player:0,hp,maxHp:hp,shield:0,shieldLayers:[],frozen:0,statuses:{},skillTurnUsed:{},usesLeft:0,usesArr:[],swords:0,neutral:true,neutralKind:kind,neutralNoFlank:true,active:false,targetUid:0};
   s.board[cell.r][cell.c]=u; return u;
 }
 function setupBattleSceneS(s) {
@@ -1559,7 +1558,12 @@ function sceneBeforeTurnEndS(s,player) {
     for(const u of unitsOf(s,player).slice()) { const p=findPos(s,u); if(p&&lava.has(p.r+"_"+p.c)){slog(s,"🌋 岩浆灼烧："+uname(s,u)+" 受到 0.5 点伤害");applyDamage(s,u,.5,null);} }
   }
   if(s.sceneId==="starfall"&&st.starWarnings&&st.starWarnings.length) {
-    const due=[]; for(const w of st.starWarnings){w.turns--;if(w.turns<=0)due.push(w);}
+    const due=[];
+    for(const w of st.starWarnings){
+      w.pending=(w.pending || [1,2]).filter(id=>id!==player);
+      w.turns=w.pending.length;
+      if(!w.turns)due.push(w);
+    }
     for(const w of due){const u=s.board[w.r][w.c];slog(s,"☄ 星渊陨石坠落在 ("+(w.r+1)+","+(w.c+1)+")"+(isUnit(u)?"，造成 1 点伤害":"，落点无人"));if(isUnit(u))applyDamage(s,u,1,null);}
     st.starWarnings=st.starWarnings.filter(w=>!due.includes(w));
   }
@@ -1575,14 +1579,13 @@ function sceneNeutralPhaseS(s) {
   const ns=[];for(let r=0;r<SIZE;r++)for(let c=0;c<SIZE;c++){const u=s.board[r][c];if(isUnit(u)&&u.player===0&&u.active)ns.push(u);}
   for(const u of ns){let p=findPos(s,u), hit=sceneNearestS(s,u);if(!p||!hit)continue;let d=Math.abs(hit.p.r-p.r)+Math.abs(hit.p.c-p.c);
     if(d>1){const steps=DIRS.map(([dr,dc])=>({r:p.r+dr,c:p.c+dc})).filter(q=>inB(q.r,q.c)&&!s.board[q.r][q.c]).sort((a,b)=>(Math.abs(a.r-hit.p.r)+Math.abs(a.c-hit.p.c))-(Math.abs(b.r-hit.p.r)+Math.abs(b.c-hit.p.c)));if(steps[0]){s.board[steps[0].r][steps[0].c]=u;s.board[p.r][p.c]=null;}}
-    p=findPos(s,u);const tp=findPos(s,hit.t);d=p&&tp?Math.abs(p.r-tp.r)+Math.abs(p.c-tp.c):99;if(d===1){slog(s,(u.neutralKind==="nether_lord"?"👹 幽冥领主":"🟢 翡翠士兵")+" 攻击目标，造成 1 点伤害");applyDamage(s,hit.t,1,u);}
+    p=findPos(s,u);const tp=findPos(s,hit.t);d=p&&tp?Math.abs(p.r-tp.r)+Math.abs(p.c-tp.c):99;if(d===1){slog(s,"👹 幽冥领主"+" 攻击目标，造成 1 点伤害");applyDamage(s,hit.t,1,u);}
   }
 }
 function sceneAfterTurnEndS(s,ended) {
   const st=s.sceneState;if(!st)return;st.turn=(st.turn||0)+1;if(ended!==2)return;st.round=(st.round||0)+1;
-  if(s.sceneId==="starfall"&&st.round%3===0){st.starWarnings=sceneSampleS(sceneAllCellsS(),4).map(p=>({r:p.r,c:p.c,turns:1}));slog(s,"☄ 星渊异动：4 个格子出现陨石预警，将在下一回合结束时坠落");}
-  if(s.sceneId==="jade"&&st.round%4===0){sceneSampleS(sceneEmptyCellsS(s),2).forEach(p=>sceneNeutralS(s,"jade_soldier",2,p));slog(s,"🟢 翡翠天庭：2 名 2 血翡翠士兵苏醒并开始独立追击");}
-  if(s.sceneId==="jade"||s.sceneId==="nether")sceneNeutralPhaseS(s);
+  if(s.sceneId==="starfall"&&st.round%3===0){st.starWarnings=sceneSampleS(sceneAllCellsS(),4).map(p=>({r:p.r,c:p.c,turns:2,pending:[1,2]}));slog(s,"☄ 星渊异动：4 个格子出现陨石预警，双方各结束一个回合后坠落，命中造成 1 点伤害");}
+  if(s.sceneId==="nether")sceneNeutralPhaseS(s);
 }
 function sceneTalismanRewardS(s,player) {
   if(player!==1&&player!==2)return;const id=drawTalismanId();const st=s.sceneState;st.bonusTalismans=st.bonusTalismans||{1:[],2:[]};
@@ -2210,7 +2213,7 @@ function handleUnitDeathS(s, target, source, pos) {
   if (target.neutral) {
     s.board[pos.r][pos.c] = null;
     if (target.neutralKind === "nether_lord" && source) sceneTalismanRewardS(s, source.player);
-    slog(s, (target.neutralKind === "nether_lord" ? "👹 幽冥领主" : "🟢 翡翠士兵") + " 被击败");
+    slog(s, "👹 幽冥领主" + " 被击败");
     return;
   }
   if (target.isMinion) {
