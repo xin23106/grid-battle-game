@@ -293,6 +293,14 @@
     },
   ];
 
+  const BATTLE_SCENES = [
+    { id:"starfall", icon:"☄", title:"星渊遗迹", summary:"每 3 个完整回合预警 4 格；下一回合各坠落 1 枚陨石。", body:"陨石命中所在格单位造成 1 点伤害，坠落后预警与陨石立即消失。预警阶段可以提前离开落点；伤害走统一护盾、闪避与死亡结算。" },
+    { id:"ember", icon:"🌋", title:"熔火圣殿", summary:"开局随机生成 5 个永久岩浆格。", body:"单位站在岩浆格结束自己的回合时受到 0.5 点伤害。岩浆不占格、不阻挡移动，但会持续存在并可造成阵亡。" },
+    { id:"jade", icon:"🟢", title:"翡翠天庭", summary:"每 4 个完整回合随机召唤 2 名 2 血翡翠士兵。", body:"翡翠士兵属于第三方，每名都有独立步数与攻击，会自动追击距离最近的任意玩家单位；它们互不共享行动，也不会加入任一阵营。" },
+    { id:"frost", icon:"❄", title:"霜月雪原", summary:"开战时双方半场各随机升起 2 根永久石柱。", body:"石柱按墙体处理：占格并阻挡移动、突进、传送、击退与落点选择。场景石柱不会随回合消失。" },
+    { id:"nether", icon:"👹", title:"幽冥战场", summary:"左上与右下各出现一名 4 血幽冥领主。", body:"领主初始中立静止；被攻击后转为第三方并锁定攻击者追击。领主不受夹击加成影响，也不参与制造夹击。击败领主的玩家额外获得一张随机锦囊，可在原锦囊之后继续使用。" },
+  ];
+
   function skillKind(sk) {
     if (!sk) return "active";
     return sk.type === "passive" ? "passive" : "active";
@@ -717,6 +725,11 @@
       ).join("") + "</div></section>";
   }
 
+  function scenesHTML() {
+    return '<section class="cx-view cx-mechanics"><div class="cx-heading"><div><span class="cx-eyebrow">BATTLEFIELD · 动态战场</span><h2>战场场景</h2><p>每局随机进入一种场景；场景规则会真实影响移动、伤害与第三方行动。</p></div><div class="cx-heading-stat"><b>5</b><span>个场景</span></div></div>' +
+      '<div class="cx-mech-list">' + BATTLE_SCENES.map((m,i)=>'<details class="cx-mech-card"'+(i===0?' open':'')+'><summary><span class="cx-mech-icon">'+m.icon+'</span><span class="cx-mech-summary"><b>'+esc(m.title)+'</b><small>'+esc(m.summary)+'</small></span><span class="cx-mech-plus">＋</span></summary><div class="cx-mech-body"><p>'+esc(m.body)+'</p></div></details>').join('') + '</div></section>';
+  }
+
   const state = {
     tab: "heroes",
     heroId: null,
@@ -747,6 +760,7 @@
         '<button type="button" class="cx-tab' + (state.tab === "heroes" ? " active" : "") + '" data-tab="heroes">英雄总览</button>' +
         '<button type="button" class="cx-tab' + (state.tab === "talismans" ? " active" : "") + '" data-tab="talismans">锦囊图鉴</button>' +
         '<button type="button" class="cx-tab' + (state.tab === "mechanics" ? " active" : "") + '" data-tab="mechanics">机制百科</button>' +
+        '<button type="button" class="cx-tab' + (state.tab === "scenes" ? " active" : "") + '" data-tab="scenes">战场场景</button>' +
       "</nav>" +
       '<div class="cx-top-actions"><button type="button" class="cx-reduce-btn" data-reduce title="减少动画与粒子效果">动效：' + (state.reduce ? "精简" : "标准") + "</button>" +
       '<button type="button" class="cx-close" data-close aria-label="关闭图鉴">✕</button></div></header>' +
@@ -781,6 +795,10 @@
     renderTabs();
     if (state.tab === "mechanics") {
       content.innerHTML = mechanicsHTML();
+      return;
+    }
+    if (state.tab === "scenes") {
+      content.innerHTML = scenesHTML();
       return;
     }
     if (state.tab === "talismans") {

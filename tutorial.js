@@ -221,6 +221,29 @@
       { r: 3, c: 1, player: 1, heroId: "knight" },
       { r: 1, c: 4, player: 2, heroId: "knight" },
     ], { actionsLeft: 0, actionUsed: true }),
+    ch9_star: () => {
+      base([{ r: 3, c: 1, player: 1, heroId: "knight" }, { r: 1, c: 4, player: 2, heroId: "mage" }]);
+      if (window.BoardScenes) window.BoardScenes.select("starfall", { announce: false });
+      if (window.BattlefieldScenes) window.BattlefieldScenes.importState({ id:"starfall", round:3, turn:6, lava:[], starWarnings:[{r:3,c:1,turns:1},{r:1,c:4,turns:1},{r:2,c:2,turns:1},{r:4,c:3,turns:1}], bonusTalismans:{1:[],2:[]} }, "starfall");
+    },
+    ch9_lava: () => {
+      base([{ r: 3, c: 1, player: 1, heroId: "knight" }, { r: 1, c: 4, player: 2, heroId: "mage" }]);
+      if (window.BoardScenes) window.BoardScenes.select("ember", { announce: false });
+      if (window.BattlefieldScenes) window.BattlefieldScenes.importState({ id:"ember", round:0, turn:0, lava:[{r:3,c:1},{r:0,c:2},{r:2,c:3},{r:4,c:4},{r:5,c:0}], starWarnings:[], bonusTalismans:{1:[],2:[]} }, "ember");
+    },
+    ch9_neutral: () => {
+      base([{ r: 3, c: 1, player: 1, heroId: "knight" }, { r: 1, c: 4, player: 2, heroId: "mage" }]);
+      const b = window.GameAPI.board;
+      b[2][2] = { uid: window.GameAPI.allocUnitUid(), heroId:"jade_soldier", player:0, hp:2, maxHp:2, shield:0, shieldLayers:[], frozen:0, statuses:{}, skillTurnUsed:{}, usesArr:[], neutral:true, neutralKind:"jade_soldier", neutralNoFlank:true, active:true };
+      b[0][0] = { uid: window.GameAPI.allocUnitUid(), heroId:"nether_lord", player:0, hp:4, maxHp:4, shield:0, shieldLayers:[], frozen:0, statuses:{}, skillTurnUsed:{}, usesArr:[], neutral:true, neutralKind:"nether_lord", neutralNoFlank:true, active:false };
+      if (window.BoardScenes) window.BoardScenes.select("nether", { announce: false });
+    },
+    ch9_frost: () => {
+      base([{ r: 3, c: 1, player: 1, heroId: "knight" }, { r: 1, c: 4, player: 2, heroId: "mage" }]);
+      const b = window.GameAPI.board;
+      [[0,1,1],[4,2,1],[0,4,2],[5,4,2]].forEach(([r,c,owner]) => { b[r][c] = { pillar:true, uid:window.GameAPI.allocUnitUid(), owner, turns:999, scenePillar:true }; });
+      if (window.BoardScenes) window.BoardScenes.select("frost", { announce: false });
+    },
   };
 
   const CHAPTERS = [
@@ -540,6 +563,16 @@
           await: () => window.GameAPI.currentPlayer === 2,
           mistakeText: "请点击右侧的「结束回合」。",
         },
+      ],
+    },
+    {
+      title: "第九章 · 战场场景",
+      short: "战场场景",
+      steps: [
+        { scene:"ch9_star", html:"<b>星渊遗迹：</b>每经过 3 个完整回合，随机 4 格出现陨石预警；下一回合结束时陨石坠落，命中该格单位造成 1 点伤害，随后消失。预警格会显示 ☄ 和倒计时。", highlight:()=>({cells:[[3,1],[1,4],[2,2],[4,3]]}) },
+        { scene:"ch9_lava", html:"<b>熔火圣殿：</b>开局生成 5 个永久岩浆格。英雄站在岩浆上结束自己的回合时受到 0.5 点伤害；岩浆不阻挡移动，但可能造成阵亡。", highlight:()=>({cells:[[3,1],[0,2],[2,3],[4,4],[5,0]]}) },
+        { scene:"ch9_neutral", html:"<b>翡翠天庭：</b>每 4 个完整回合随机召唤 2 名 2 血翡翠士兵。它们属于第三方，每名都有独立移动和攻击，会追击最近的双方单位。<br><br><b>幽冥战场：</b>两名 4 血幽冥领主开局中立静止；谁先攻击，它就锁定谁追击。领主不吃夹击、也不提供夹击；击败领主会额外获得一张锦囊。", highlight:()=>({cells:[[2,2],[0,0]]}) },
+        { scene:"ch9_frost", html:"<b>霜月雪原：</b>正式开战时，双方半场各随机生成 2 根永久石柱。石柱属于墙体，会阻挡普通移动、突进、传送和击退落点；合理利用它们可以封路或制造贴墙夹击。", highlight:()=>({cells:[[0,1],[4,2],[0,4],[5,4]]}) },
       ],
     },
   ];

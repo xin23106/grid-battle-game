@@ -49,5 +49,30 @@
     return { ...chosen };
   }
 
-  window.BoardScenes = { next, list: () => scenes.map((scene) => ({ ...scene })) };
+  function select(id, options = {}) {
+    const scene = scenes.find((item) => item.id === id);
+    const wrap = document.querySelector(".board-wrap");
+    if (!scene || !wrap) return null;
+    current = scene.id;
+    try { sessionStorage.setItem("hero-chess.board-scene", scene.id); } catch (_) {}
+    wrap.classList.remove(...classes);
+    wrap.classList.add(`scene-${scene.id}`);
+    wrap.dataset.scene = scene.id;
+    wrap.setAttribute("aria-label", `当前战场：${scene.name}`);
+    if (options.announce !== false) {
+      let badge = wrap.querySelector(".scene-announcer");
+      if (!badge) {
+        badge = document.createElement("div");
+        badge.className = "scene-announcer";
+        wrap.appendChild(badge);
+      }
+      badge.innerHTML = `<small>战场降临</small>${scene.name}`;
+      badge.classList.remove("show");
+      void badge.offsetWidth;
+      badge.classList.add("show");
+    }
+    return { ...scene };
+  }
+
+  window.BoardScenes = { next, select, current: () => current, list: () => scenes.map((scene) => ({ ...scene })) };
 })();

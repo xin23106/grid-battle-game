@@ -110,6 +110,8 @@ let holyDomainSeq = 0;
 const SUMMON_DEFS = {
   minion: { id: "minion", name: "小亡灵", icon: "💀", hp: 2, tag: "亡灵召唤物", sfx: "undead",
     desc: "亡灵军团召唤物：2 点生命，普通攻击 1 点；可以移动、攻击、参与夹击，不能使用技能，死亡后直接移除且不再留下十字架。", skill: null },
+  jade_soldier: { id: "jade_soldier", name: "翡翠士兵", icon: "🟢", hp: 2, tag: "第三方单位", sfx: "metal", skill: null },
+  nether_lord: { id: "nether_lord", name: "幽冥领主", icon: "👹", hp: 4, tag: "中立领主", sfx: "undead", skill: null },
 };
 /* ---- 纯表现层：逻辑坐标与视觉坐标分离 ---- */
 let visualPositions = new Map();   // uid -> { pos:{r,c}, snap:单位快照 }
@@ -2164,7 +2166,7 @@ function dirName(dir) {
  * 返回 { enemy, wall, total }。 */
 function flankCountAt(r, c) {
   const u = board[r][c];
-  if (!isUnit(u) || isMirror(u)) return { enemy: 0, wall: 0, total: 0 };
+  if (!isUnit(u) || isMirror(u) || u.neutralNoFlank) return { enemy: 0, wall: 0, total: 0 };
   const f = u.player;
   let enemy = 0;
   let wall = 0;
@@ -2177,7 +2179,7 @@ function flankCountAt(r, c) {
       continue;
     }
     const t = unitAt(nr, nc);
-    if (t && !isMirror(t) && t.player !== f && !seen.has(t.uid)) { seen.add(t.uid); enemy++; } // 同一 2×2 实体只算一个夹击方向
+    if (t && !isMirror(t) && !t.neutralNoFlank && t.player !== f && !seen.has(t.uid)) { seen.add(t.uid); enemy++; } // 同一 2×2 实体只算一个夹击方向
   }
   return { enemy, wall, total: enemy + wall };
 }
@@ -2351,6 +2353,7 @@ function pushHistory() {
       empowerTurnActive, mists, blackFlames, meteors, meteorSeq, crosses, crossSeq, elementFields, elementFieldSeq,
       timeAnchors, timeAnchorSeq, holyDomains, holyDomainSeq, pendingHero, wildcards, localPools,
       wildcardMode, pendingWildcard, onlineWildcards, turnSerial, matchStats,
+      sceneState: window.BattlefieldScenes ? window.BattlefieldScenes.getState() : null,
     }));
     if (history.length > 40) history.shift();
   } catch (e) { /* 快照失败不影响对局 */ }
@@ -2387,6 +2390,7 @@ function applyHistorySnapshot(s) {
   timeAnchorSeq = s.timeAnchorSeq || timeAnchors.reduce((mx, a) => Math.max(mx, a.id || 0), 0);
   holyDomains = Array.isArray(s.holyDomains) ? JSON.parse(JSON.stringify(s.holyDomains)) : [];
   holyDomainSeq = s.holyDomainSeq || holyDomains.reduce((mx, d) => Math.max(mx, d.id || 0), 0);
+  if (window.BattlefieldScenes && s.sceneState) window.BattlefieldScenes.importState(s.sceneState, s.sceneState.id);
   pendingHero = s.pendingHero || null;
   wildcards = s.wildcards || { 1: 0, 2: 0 };
   localPools = s.localPools || { 1: [], 2: [] };
@@ -2615,6 +2619,7 @@ function handlePlacement(r, c) {
       phase = "battle";
       currentPlayer = 1;
       wildcardMode = false; pendingWildcard = false;
+      if (window.BattlefieldScenes) window.BattlefieldScenes.start();
       beginTurn();
     }
   } else {
@@ -2734,6 +2739,7 @@ function beginTurn() {
 
 /* 结束当前玩家回合并交给对手（含行军令额外回合）。不含“自动跳过无行动玩家”。 */
 function endTurnOnce() {
+  if (window.BattlefieldScenes) window.BattlefieldScenes.beforeTurnEnd(currentPlayer);
   // 毒雾：当前玩家位于毒雾格的英雄各受 0.5（在回合结束、离开判定后结算）
   applyMistPoison(currentPlayer);
   applyBlackFlame(currentPlayer);
@@ -2789,6 +2795,8 @@ function endTurnOnce() {
     tickMists();
     tickBlackFlames();
     tickMeteors(currentPlayer, true);
+    if (checkVictory()) { render(); return; }
+    if (window.BattlefieldScenes) window.BattlefieldScenes.afterTurnEnd(currentPlayer);
     if (checkVictory()) { render(); return; }
     currentPlayer = currentPlayer === 1 ? 2 : 1;
   }
@@ -4165,6 +4173,7 @@ function moveHero(r, c) {
 /* 单位阵亡统一处理（伤害 / 生命代价共用）：记录、移除、音画、锻剑、击杀刷新、战绩 */
 function handleUnitDeath(target, source, pos) {
   if (!target || !pos) return;
+  if (window.BattlefieldScenes && window.BattlefieldScenes.onDeath(target, source, pos)) return;
   // 小亡灵：独立召唤物，死亡直接移除，不进入墓地、不留十字架/剑刃
   if (target.isMinion) {
     board[pos.r][pos.c] = null;
@@ -4343,6 +4352,7 @@ function tryDestinyBond(target, dmg, kind, source) {
 
 function applyDamage(target, amount, kind, source, opts) {
   opts = opts || {};
+  if (window.BattlefieldScenes) window.BattlefieldScenes.onDamage(target, source);
   const pos = findPos(target);
   // 镜影·镜像：1 点生命，受到任意正伤害立即破碎；破碎反伤由独立被动结算
   if (isMirror(target)) {
@@ -5029,6 +5039,7 @@ function tickPillars() {
     for (let c = 0; c < SIZE; c++) {
       const p = board[r][c];
       if (!isPillar(p)) continue;
+      if (p.scenePillar) continue;                 // 霜月场景墙体永久存在
       if (p.fresh) { p.fresh = false; continue; }
       p.turns = (p.turns || 0) - 1;
       if (p.turns <= 0) { board[r][c] = null; broken.push([r, c]); }
@@ -8449,6 +8460,7 @@ function useTalismanEffect(id, tr, tc, choiceId, divineChoice) {
     omniPendingChoice = null;
   }
   talismanUsed[player] = true;                     // 使用后消耗
+  if (window.BattlefieldScenes) window.BattlefieldScenes.afterTalismanUse(player);
   // 锦囊演出：卡牌飞向目标 → 展开 → 专属效果（纯视觉，状态已在上面结算完成）
   let tzPlayed = false;
   try {
@@ -9461,6 +9473,7 @@ function render() {
   document.body.classList.toggle("reduce-visuals", visualReduce());
   syncDragonChoiceModal();
   syncDivineOfferPanel();
+  if (window.BattlefieldScenes) window.BattlefieldScenes.decorate();
   if (window.GameTutorial && window.GameTutorial.afterRender) window.GameTutorial.afterRender();
 }
 
@@ -12049,6 +12062,7 @@ function applyRemoteState(state) {
   const prevMeteors = meteors.slice();
   const prevCrosses = crosses.slice();
   board = state.board.map((row) => row.map((cell) => (cell ? Object.assign({}, cell) : null)));
+  if (window.BattlefieldScenes && state.sceneState) window.BattlefieldScenes.importState(state.sceneState, state.sceneId);
   for (const row of board) for (const cell of row) if (isUnit(cell)) { hydrateCopiedSkill(cell); hydrateDivineSkill(cell); }
   mists = state.mists ? JSON.parse(JSON.stringify(state.mists)) : {};
   blackFlames = state.blackFlames ? JSON.parse(JSON.stringify(state.blackFlames)) : {};
@@ -12733,6 +12747,10 @@ window.GameAPI = {
   beginTurn,
   clearSelection,
   render,
+  addLog,
+  checkVictory,
+  drawTalismanId,
+  allocUnitUid() { return unitSeq++; },
   flush: render,
   /* 用紧凑规格快速摆盘：units = [{r,c,player,heroId,hp?,shield?,frozen?,cd?}] */
   setup(units, activePlayer, setupMeteors) {
