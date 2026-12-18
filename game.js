@@ -6389,6 +6389,7 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
       const list = crosses.slice();
       const reserved = new Set();
       let spawned = 0;
+      const spawnCells = [];
       for (const cr of list) {
         const cell = undeadSpawnCell(cr, reserved);
         if (!cell) continue;
@@ -6404,10 +6405,11 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
         board[cell.r][cell.c] = m;
         reserved.add(cell.r + "_" + cell.c);
         removeCross(cr.id);
+        spawnCells.push([cell.r,cell.c]);
         spawned++;
       }
       addLog("💀 " + label(a) + " 释放【亡灵军团】：" + spawned + " 个死亡十字架转化为小亡灵。");
-      if (window.BFX) window.BFX.cast({ type: "undeadArmy", heroId: "undead", caster: { r, c }, count: spawned });
+      if (window.BFX) window.BFX.cast({ type: "undeadArmy", heroId: "undead", caster: { r, c }, count: spawned, cells: spawnCells });
       if (window.SFX) window.SFX.play("undeadArmy", { hero: "undead" });
       break;
     }
@@ -6425,7 +6427,7 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
         board[r][c] = m;
         addLog("🪞 " + label(a) + " 在 (" + (tr + 1) + "," + (tc + 1) + ") 召唤镜像并交换位置。");
         if (window.BFX) {
-          window.BFX.cast({ type: "mirrorSummon", heroId: "mirror", caster: { r: tr, c: tc } });
+          window.BFX.cast({ type: "mirrorShift", heroId: "mirror", caster: { r, c }, target: { r: tr, c: tc } });
           window.BFX.move({ from: { r, c }, to: { r: tr, c: tc }, color: window.BFX.heroColor("mirror"), dash: true });
           window.BFX.move({ from: { r: tr, c: tc }, to: { r, c }, color: "#c4b5fd", blink: true });
         }
@@ -6452,7 +6454,7 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
       if (window.BFX) {
         window.BFX.move({ from: { r, c }, to: { r: tr, c: tc }, color: window.BFX.heroColor("mirror"), blink: true });
         window.BFX.move({ from: { r: tr, c: tc }, to: { r, c }, color: "#c4b5fd", blink: true });
-        window.BFX.cast({ type: "mirrorShift", heroId: "mirror", caster: { r: tr, c: tc } });
+        window.BFX.cast({ type: "mirrorShift", heroId: "mirror", caster: { r, c }, target: { r: tr, c: tc } });
       }
       if (window.SFX) window.SFX.play("mirrorShift", { hero: "mirror" });
       break;
@@ -7830,7 +7832,7 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
         && (!isTitan(wt) || canTitanFit(wt, lr, lc, false));
       if (canPull && (from.r !== lr || from.c !== lc)) relocateUnitOnBoard(wt, lr, lc);
       const impact = findPos(wt);
-      if (window.BFX) window.BFX.cast({ type: "wxt", heroId: a.heroId, caster: { r, c }, target: impact, stage });
+      if (window.BFX) window.BFX.cast({ type: "wxt", heroId: a.heroId, caster: { r, c }, target: impact, stage, pullFrom: from });
       applyDamage(wt, s.damage + attackerBonus(a), "skill", a);
       const grabbed = stage === 1 && findPos(wt)
         ? applyNegativeStatus(wt, "grab", { damage: 0, turns: 1, label: "万象天引·抓取", from: { r, c } }).applied : false;
