@@ -13,7 +13,10 @@ const DIRS = [[-1, 0], [1, 0], [0, -1], [0, 1]];
 const inB = (r, c) => r >= 0 && r < SIZE && c >= 0 && c < SIZE;
 const SUMMON_DEFS = {
   minion: { id: "minion", name: "小亡灵", icon: "💀", hp: 2, tag: "亡灵召唤物", sfx: "undead", skill: null },
+  jade_soldier: { id: "jade_soldier", name: "翡翠士兵", icon: "🟢", hp: 2, tag: "第三方单位", skill: null },
+  nether_lord: { id: "nether_lord", name: "幽冥领主", icon: "👹", hp: 4, tag: "中立领主", skill: null },
 };
+const BATTLE_SCENES = ["starfall", "ember", "jade", "frost", "nether"];
 const heroDef = (id) => HEROES.find((h) => h.id === id) || SUMMON_DEFS[id] || null;
 const talDef = (id) => TALISMANS.find((t) => t.id === id) || null;
 const drawTalismanId = () => TALISMANS[Math.floor(Math.random() * TALISMANS.length)].id;
@@ -970,6 +973,7 @@ function tickPillarsS(s) {
     for (let c = 0; c < SIZE; c++) {
       const p = s.board[r][c];
       if (!isPillar(p)) continue;
+      if (p.scenePillar) continue;                 // 霜月场景墙体永久存在
       if (p.fresh) { p.fresh = false; continue; }
       p.turns = (p.turns || 0) - 1;
       if (p.turns <= 0) { s.board[r][c] = null; broken.push({ r, c }); }
@@ -1517,12 +1521,84 @@ function uname(s, u) {
   const d = heroDef(u.heroId);
   return "玩家" + u.player + "·" + ((d && d.name) || u.heroId);
 }
+function sceneEmptyCellsS(s, filter) {
+  const out=[];
+  for(let r=0;r<SIZE;r++) for(let c=0;c<SIZE;c++) if(!s.board[r][c]&&(!filter||filter(r,c))) out.push({r,c});
+  return out;
+}
+function sceneAllCellsS(){const out=[];for(let r=0;r<SIZE;r++)for(let c=0;c<SIZE;c++)out.push({r,c});return out;}
+function sceneSampleS(list,n) {
+  const pool=list.slice(), out=[];
+  while(pool.length&&out.length<n) out.push(pool.splice(Math.floor(Math.random()*pool.length),1)[0]);
+  return out;
+}
+function sceneNeutralS(s,kind,hp,cell) {
+  if(!cell||s.board[cell.r][cell.c]) return null;
+  const u={uid:s.unitSeq++,heroId:kind,player:0,hp,maxHp:hp,shield:0,shieldLayers:[],frozen:0,statuses:{},skillTurnUsed:{},usesLeft:0,usesArr:[],swords:0,neutral:true,neutralKind:kind,neutralNoFlank:true,active:kind==="jade_soldier",targetUid:0};
+  s.board[cell.r][cell.c]=u; return u;
+}
+function setupBattleSceneS(s) {
+  const st=s.sceneState||(s.sceneState={id:s.sceneId,round:0,turn:0,lava:[],starWarnings:[],bonusTalismans:{1:[],2:[]}});
+  if(s.sceneId==="ember") {
+    st.lava=sceneSampleS(sceneEmptyCellsS(s),5); slog(s,"🌋 熔火圣殿：生成 5 个岩浆格，站在上面结束回合受到 0.5 点伤害");
+  } else if(s.sceneId==="frost") {
+    sceneSampleS(sceneEmptyCellsS(s,(r,c)=>c<3),2).forEach(p=>{s.board[p.r][p.c]={pillar:true,uid:s.unitSeq++,owner:1,turns:999,scenePillar:true};});
+    sceneSampleS(sceneEmptyCellsS(s,(r,c)=>c>=3),2).forEach(p=>{s.board[p.r][p.c]={pillar:true,uid:s.unitSeq++,owner:2,turns:999,scenePillar:true};});
+    slog(s,"❄ 霜月雪原：双方半场各升起 2 根永久冰霜石柱");
+  } else if(s.sceneId==="nether") {
+    const a=sceneEmptyCellsS(s).sort((x,y)=>(x.r+x.c)-(y.r+y.c))[0];
+    const b=sceneEmptyCellsS(s).sort((x,y)=>(y.r+y.c)-(x.r+x.c))[0];
+    sceneNeutralS(s,"nether_lord",4,a); sceneNeutralS(s,"nether_lord",4,b);
+    slog(s,"👹 幽冥战场：两名 4 血幽冥领主降临，受击后会锁定攻击者追击");
+  }
+}
+function sceneBeforeTurnEndS(s,player) {
+  const st=s.sceneState; if(!st) return;
+  if(s.sceneId==="ember") {
+    const lava=new Set((st.lava||[]).map(p=>p.r+"_"+p.c));
+    for(const u of unitsOf(s,player).slice()) { const p=findPos(s,u); if(p&&lava.has(p.r+"_"+p.c)){slog(s,"🌋 岩浆灼烧："+uname(s,u)+" 受到 0.5 点伤害");applyDamage(s,u,.5,null);} }
+  }
+  if(s.sceneId==="starfall"&&st.starWarnings&&st.starWarnings.length) {
+    const due=[]; for(const w of st.starWarnings){w.turns--;if(w.turns<=0)due.push(w);}
+    for(const w of due){const u=s.board[w.r][w.c];slog(s,"☄ 星渊陨石坠落在 ("+(w.r+1)+","+(w.c+1)+")"+(isUnit(u)?"，造成 1 点伤害":"，落点无人"));if(isUnit(u))applyDamage(s,u,1,null);}
+    st.starWarnings=st.starWarnings.filter(w=>!due.includes(w));
+  }
+}
+function sceneNearestS(s,u) {
+  const p=findPos(s,u); if(!p)return null;
+  let list=[];
+  if(u.neutralKind==="nether_lord") { if(!u.active||!u.targetUid)return null; const t=findUnitByUidS(s,u.targetUid); if(t)list=[t]; }
+  else list=unitsOf(s,1).concat(unitsOf(s,2));
+  return list.map(t=>({t,p:findPos(s,t)})).filter(x=>x.p).sort((a,b)=>(Math.abs(a.p.r-p.r)+Math.abs(a.p.c-p.c))-(Math.abs(b.p.r-p.r)+Math.abs(b.p.c-p.c)))[0]||null;
+}
+function sceneNeutralPhaseS(s) {
+  const ns=[];for(let r=0;r<SIZE;r++)for(let c=0;c<SIZE;c++){const u=s.board[r][c];if(isUnit(u)&&u.player===0&&u.active)ns.push(u);}
+  for(const u of ns){let p=findPos(s,u), hit=sceneNearestS(s,u);if(!p||!hit)continue;let d=Math.abs(hit.p.r-p.r)+Math.abs(hit.p.c-p.c);
+    if(d>1){const steps=DIRS.map(([dr,dc])=>({r:p.r+dr,c:p.c+dc})).filter(q=>inB(q.r,q.c)&&!s.board[q.r][q.c]).sort((a,b)=>(Math.abs(a.r-hit.p.r)+Math.abs(a.c-hit.p.c))-(Math.abs(b.r-hit.p.r)+Math.abs(b.c-hit.p.c)));if(steps[0]){s.board[steps[0].r][steps[0].c]=u;s.board[p.r][p.c]=null;}}
+    p=findPos(s,u);const tp=findPos(s,hit.t);d=p&&tp?Math.abs(p.r-tp.r)+Math.abs(p.c-tp.c):99;if(d===1){slog(s,(u.neutralKind==="nether_lord"?"👹 幽冥领主":"🟢 翡翠士兵")+" 攻击目标，造成 1 点伤害");applyDamage(s,hit.t,1,u);}
+  }
+}
+function sceneAfterTurnEndS(s,ended) {
+  const st=s.sceneState;if(!st)return;st.turn=(st.turn||0)+1;if(ended!==2)return;st.round=(st.round||0)+1;
+  if(s.sceneId==="starfall"&&st.round%3===0){st.starWarnings=sceneSampleS(sceneAllCellsS(),4).map(p=>({r:p.r,c:p.c,turns:1}));slog(s,"☄ 星渊异动：4 个格子出现陨石预警，将在下一回合结束时坠落");}
+  if(s.sceneId==="jade"&&st.round%4===0){sceneSampleS(sceneEmptyCellsS(s),2).forEach(p=>sceneNeutralS(s,"jade_soldier",2,p));slog(s,"🟢 翡翠天庭：2 名 2 血翡翠士兵苏醒并开始独立追击");}
+  if(s.sceneId==="jade"||s.sceneId==="nether")sceneNeutralPhaseS(s);
+}
+function sceneTalismanRewardS(s,player) {
+  if(player!==1&&player!==2)return;const id=drawTalismanId();const st=s.sceneState;st.bonusTalismans=st.bonusTalismans||{1:[],2:[]};
+  if(s.talisman[player]&&!s.talismanUsed[player])st.bonusTalismans[player].push(id);else{s.talisman[player]=id;s.talismanUsed[player]=false;}
+  slog(s,"🎴 击败幽冥领主：玩家"+player+" 获得一张额外锦囊");
+}
+function promoteSceneTalismanS(s,player){const q=s.sceneState&&s.sceneState.bonusTalismans&&s.sceneState.bonusTalismans[player];if(q&&q.length){s.talisman[player]=q.shift();s.talismanUsed[player]=false;slog(s,"🎴 幽冥战利品：玩家"+player+" 的额外锦囊已进入手牌");}}
+
 function createState() {
   const board = [];
   for (let r = 0; r < SIZE; r++) board.push(new Array(SIZE).fill(null));
   const p2Options = drawTalismanChoiceS();
   const cardSlots = drawCardSlots();
-  return { board, phase: "placement", currentPlayer: 1, winner: 0, unitSeq: 1,
+  const sceneId = BATTLE_SCENES[Math.floor(Math.random() * BATTLE_SCENES.length)];
+  return { board, phase: "placement", currentPlayer: 1, winner: 0, unitSeq: 1, sceneId,
+           sceneState: { id: sceneId, round: 0, turn: 0, lava: [], starWarnings: [], bonusTalismans: { 1: [], 2: [] } },
            toPlace: PER_PLAYER, placed: { 1: [], 2: [] }, pools: cardSlotsPools(cardSlots), cardSlots, turnActionUsed: false,
            turnActionsMax: 1, turnActionsLeft: 1, turnActorUid: 0, empowerTurnActive: false, undoLocked: false,
            talisman: { 1: drawTalismanId(), 2: null }, talismanUsed: { 1: false, 2: false }, wildcards: cardSlotsWildcards(cardSlots),
@@ -1557,14 +1633,14 @@ function hasAsuraAlive(s) {
 }
 function flankCountAt(s, r, c) {
   const u = s.board[r][c];
-  if (!isUnit(u) || isMirrorS(u)) return { enemy: 0, wall: 0, total: 0 };
+  if (!isUnit(u) || isMirrorS(u) || u.neutralNoFlank) return { enemy: 0, wall: 0, total: 0 };
   let enemy = 0, wall = 0;
   const seen = new Set();
   for (const [dr, dc] of DIRS) {
     const nr = r + dr, nc = c + dc;
     if (!inB(nr, nc)) { wall++; continue; }
     const t = unitAtS(s, nr, nc);
-    if (t && !isMirrorS(t) && t.player !== u.player && !seen.has(t.uid)) { seen.add(t.uid); enemy++; }
+    if (t && !isMirrorS(t) && !t.neutralNoFlank && t.player !== u.player && !seen.has(t.uid)) { seen.add(t.uid); enemy++; }
   }
   return { enemy, wall, total: enemy + wall };
 }
@@ -1998,6 +2074,10 @@ function tryDestinyBondS(s, target, dmg, source) {
 
 function applyDamage(s, target, amount, source, opts) {
   opts = opts || {};
+  if (target && target.neutralKind === "nether_lord" && !target.active && source && source.player !== 0) {
+    target.active = true; target.targetUid = source.uid;
+    slog(s, "👹 幽冥领主被激怒，锁定攻击者并开始追击");
+  }
   const pos = findPos(s, target);
   if (isMirrorS(target)) {
     if (!pos || amount <= 0) return 0;
@@ -2127,6 +2207,12 @@ function applyDamage(s, target, amount, source, opts) {
 /* 单位阵亡统一处理（伤害 / 生命代价共用） */
 function handleUnitDeathS(s, target, source, pos) {
   if (!target || !pos) return;
+  if (target.neutral) {
+    s.board[pos.r][pos.c] = null;
+    if (target.neutralKind === "nether_lord" && source) sceneTalismanRewardS(s, source.player);
+    slog(s, (target.neutralKind === "nether_lord" ? "👹 幽冥领主" : "🟢 翡翠士兵") + " 被击败");
+    return;
+  }
   if (target.isMinion) {
     s.board[pos.r][pos.c] = null;
     slog(s, "💀 " + uname(s, target) + " 消散（小亡灵死亡不再留下十字架）");
@@ -2674,6 +2760,8 @@ function finish(s, u, isFree, keepOpen) {
 }
 function endTurnOnce(s) {
   const ended = s.currentPlayer;
+  sceneBeforeTurnEndS(s, ended);
+  if (checkVictory(s)) return;
   // 毒雾：当前玩家位于毒雾格的英雄各受 0.5（回合结束时结算）
   applyMistPoisonS(s, s.currentPlayer);
   applyBlackFlameS(s, s.currentPlayer);
@@ -2711,6 +2799,8 @@ function endTurnOnce(s) {
     tickMistsS(s);
     tickBlackFlamesS(s);
     tickMeteorsS(s, ended);
+    if (s.phase === "over") return;
+    sceneAfterTurnEndS(s, ended);
     if (s.phase === "over") return;
     s.currentPlayer = s.currentPlayer === 1 ? 2 : 1;
   }
@@ -2890,6 +2980,7 @@ function applyAction(state, player, action) {
       s.phase = "battle";
       s.currentPlayer = 1;
       if (s.stats) s.stats.startedAt = Date.now();
+      setupBattleSceneS(s);
       beginTurn(s);
     }
     return { ok: true, state: s };
@@ -3056,6 +3147,7 @@ function applyAction(state, player, action) {
       default: return err("未知锦囊");
     }
     s.talismanUsed[player] = true;
+    promoteSceneTalismanS(s, player);
     // 锦囊成功使用：向双方公开“本次使用的具体名称”（未使用的锦囊与部署阶段仍保密）
     if (omniUsed) slog(s, "🌈 玩家" + player + " 使用全能锦囊，转化为【" + t.name + "】");
     else slog(s, "🎴 玩家" + player + " 使用了【" + t.name + "】");
