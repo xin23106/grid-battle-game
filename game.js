@@ -4735,7 +4735,7 @@ function normalAttack(attacker, target) {
       const _id = attacker.heroId;
       const _kind = /^(thunder|eagle|susanoo|tiandao)$/.test(_id) ? "lightning"
         : /^(longren|vampire|berserker|lone)$/.test(_id) ? "fire" : "blade";
-      window.BFX.weaponTrail({ from: atkBefore, to: tgtBefore, color: window.BFX.heroColor(_id), kind: _kind });
+      window.BFX.weaponTrail({ heroId: _id, from: atkBefore, to: tgtBefore, color: window.BFX.heroColor(_id), kind: _kind });
     }
   }
   applyDamage(target, total, res.flank ? "flank" : "normal", attacker);

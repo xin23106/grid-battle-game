@@ -893,6 +893,12 @@
     const id = m.heroId || "";
     /* 每个英雄有自己的“出手语言”：重击宽而慢、快攻细而急 */
     const heavy = /^(berserker|xiangyu|guardian|knight|jade|huamulan)$/.test(id);
+    const arm=attackArms[id];
+    const motif=attackEffects[id];
+    if((arm!=null||motif)&&motionOK()){
+      push({kind:"painted",type:"weaponHit",hero:id,motif,style:"strike",id:arm,x:x0,y:y0,x2:x1,y2:y1,
+        color:col,seed:m.to.r*6+m.to.c,gold:id==="ranger",dur:heavy?490:385});
+    }
     const fast = /^(assassin|ranger|cang|longren|tiandao)$/.test(id);
     const d = m.reduce == null ? (fast ? 90 : heavy ? 150 : 120) : m.reduce;
     const width = strong ? 7 : heavy ? 6 : fast ? 3.2 : 4.5;
@@ -900,8 +906,7 @@
 
     push({ kind: "ghost", x: x0, y: y0, r: geo.cell * 0.34, color: col, dur: fast ? 190 : 240 });
     push({ kind: "line", x: x0, y: y0, x2: x1, y2: y1, color: col, width: fast ? 1.6 : strong ? 4 : 2.5, dur: fast ? 130 : 170, alpha: 0.5 });
-    // 挥击弧线：重击更开阔、快攻更短促
-    push({
+    if(arm==null&&!motif)push({
       kind: "slash", x: (x0 + x1) / 2 + Math.cos(ang) * 4, y: (y0 + y1) / 2 + Math.sin(ang) * 4,
       angle: ang + Math.PI / 2, len, width,
       color: strong ? "#fbbf24" : col, lines: strong ? 3 : 1,
@@ -928,20 +933,21 @@
 
   /* 每个英雄的“命中语言”：同样是 1 点伤害，刀是刀、水是水、雷是雷 */
   function hitStyle(heroId) {
-    if (/^(asura|assassin|knight|ranger|berserker|xiangyu|huamulan)$/.test(heroId || "")) return "blade";
+    if (/^(asura|assassin|knight|lone|berserker|xiangyu|huamulan|dragonknight|yangjian|eagle)$/.test(heroId || "")) return "blade";
+    if (/^(thunder|susanoo)$/.test(heroId||""))return "electric";
     if (heroId === "cang") return "water";
     if (heroId === "longren") return "flame";
     if (/^(thunder|tiandao|jade|warlock)$/.test(heroId || "")) return "arcane";
     if (heroId === "vampire") return "blood";
     if (/^(cleric|guardian)$/.test(heroId || "")) return "holy";
-    return "blade";
+    return "impact";
   }
 
   function hit(m) {
     if (!m) return;
     const x = px(m.c), y = py(m.r);
     const col = m.color || (m.kind === "skill" ? "#c4b5fd" : "#fca5a5");
-    const style = hitStyle(m.heroId);
+    const style = m.kind==="skill"&&/^(eagle|thunder|susanoo)$/.test(m.heroId)?"electric":hitStyle(m.heroId);
     const big = (m.amount || 1) >= 3;
     const k = big ? 1.25 : (m.amount || 1) >= 2 ? 1.1 : 0.95;
     impactMotion(m);
@@ -957,7 +963,9 @@
     // 极短的落点底光（保证“打中了”可读，但不做成通用大光环）
     push({ kind: "wave", x, y, r1: geo.cell * 0.34 * k, color: col, dur: 200, alpha: 0.5 });
 
-    if (style === "blade") {
+    if(style==="electric"){
+      spawn(x,y,14,{type:"line",color:"#dbc7ff",speed:3.6,life:260,size:1.7});
+    }else if (style === "blade") {
       push({ kind: "slash", x, y, angle: -0.72, len: geo.cell * 0.46 * k, width: big ? 4 : 2.8, color: "#f8fafc", dur: 190 });
       push({ kind: "slash", x, y, angle: 0.86, len: geo.cell * 0.38 * k, width: 2, color: col, dur: 210, delay: 25 });
       spawn(x, y, big ? 14 : 9, { type: "line", color: "#fff7ed", speed: 4.4, life: 220, size: 1.5, angle: -0.72, spread: 1.0, jitter: 3 });
@@ -986,7 +994,7 @@
 
     if (m.kind === "skill") {
       // 技能命中留下与该英雄属性一致的印记
-      const mk = style === "water" ? "water" : style === "flame" ? "ember" : style === "blood" ? "blood" : style === "arcane" ? (m.heroId === "tiandao" || m.heroId === "jade" ? "space" : "impact") : "sword";
+      const mk = style === "electric" ? "thunder" : style === "water" ? "water" : style === "flame" ? "ember" : style === "blood" ? "blood" : style === "arcane" ? (m.heroId === "tiandao" || m.heroId === "jade" ? "space" : "impact") : style==="blade"?"sword":"impact";
       addMark(mk, m.r, m.c, col);
     }
   }
@@ -1235,6 +1243,27 @@
     [0,400,429,356,.82,.50], [448,398,408,366,.7,.52], [880,399,374,366,.86,.5],
     [0,777,426,463,.5,.5], [432,776,482,452,.62,.5], [950,773,269,470,.5,.5]
   ];
+  // Separate sheet, indexed by the weapon actually used in the animation.
+  const arms=typeof Image==="function"?new Image():null;
+  if(arms)arms.src="weapon-art.webp?v=1";
+  const weapons={
+    broadsword:[8,10,613,264,.98,.51], scimitar:[637,60,608,177,.97,.18],
+    katana:[10,316,613,150,.98,.28], phoenix:[635,289,610,226,.97,.40],
+    axe:[6,488,612,258,.82,.51], dagger:[635,538,608,174,.97,.46],
+    lance:[5,754,618,205,.99,.44], trident:[632,752,616,207,.98,.45],
+    chrono:[6,973,618,214,.83,.5], solar:[631,960,623,240,.81,.5]
+  };
+  // Bind active skills by skill ID so copied skills keep their original weapon.
+  const skillArms={dash:"scimitar",damage_adjacent_all:"broadsword",crosstep:"axe",
+    thunderblade:"katana",susano_dash:"katana",susanoo_dash:"katana",
+    charge:"phoenix",dragonCharge:"lance",chase:"dagger",riftslash:"chrono",
+    tianwei:"solar",qiankun:"trident"};
+  const attackArms={knight:"broadsword",asura:"scimitar",eagle:"katana",huamulan:"phoenix",
+    berserker:"axe",assassin:"dagger",dragonknight:"lance",yangjian:"trident",
+    timewalker:"chrono",jade:"solar",xiangyu:"lance",ranger:1,susanoo:1,hillking:2,
+    guardian:2,lone:0,cang:0,raven:7,cicada:8,metal:2,cleric:"solar",thiefgod:"solar"};
+  const attackEffects={mage:"orb",warlock:"orb",tiandao:"gravity",mirror:"glass",wolfking:"claw",
+    thunder:"spark",longren:"fire",vampire:"blood",undead:"soul"};
   const portraits=new Map();
   function portrait(hero){
     const url=window.HeroArtData?.[hero]?.[0];
@@ -1277,7 +1306,8 @@
     if (!motionOK()) return;
     const {x,y,x2,y2,color,style,id}=e;
     const s=geo.cell, dx=x2-x,dy=y2-y, angle=Math.atan2(dy,dx);
-    const q=clamp01((p-.16)/.39), hit=clamp01((p-.55)/.45);
+    const impact=e.type==="raikiri"?.39:e.type==="weaponHit"?.41:.55;
+    const q=clamp01((p-.16)/(impact-.16)),hit=clamp01((p-impact)/(1-impact));
     const travel=q*q*(3-2*q), alpha=clamp01(p*7)*(1-hit*hit);
     const rand=i=>{const v=Math.sin(i*127.1+e.seed*311.7)*43758.55;return v-Math.floor(v)};
     function shard(X,Y,a,length,width,ink,opacity) {
@@ -1287,13 +1317,15 @@
       ctx.restore();
     }
     function sprite(X,Y,rot,size,opacity,mirror=false) {
-      if(id==null || !atlas || !atlas.naturalWidth || !atlas.complete)return;
-      const [u,v,w,h,ax,ay]=cuts[id], scale=size*s/Math.max(w,h);
+      const sheet=typeof id==="string"?arms:atlas;
+      if(id==null||!sheet?.naturalWidth||!sheet.complete)return;
+      const [u,v,w,h,ax,ay]=typeof id==="string"?weapons[id]:cuts[id];
+      const scale=size*s/Math.max(w,h);
       ctx.save();ctx.translate(X,Y);ctx.rotate(rot);ctx.scale(mirror?-scale:scale,scale);
       ctx.globalAlpha=clamp01(opacity);
       if(e.ice)ctx.filter="hue-rotate(184deg)";
-      if(e.gold)ctx.filter="sepia(1) saturate(3)";
-      ctx.drawImage(atlas,u,v,w,h,-ax*w,-ay*h,w,h);ctx.restore();
+      if(e.gold&&id===1)ctx.filter="sepia(1) saturate(3)";
+      ctx.drawImage(sheet,u,v,w,h,-ax*w,-ay*h,w,h);ctx.restore();
     }
     let X=x+dx*travel,Y=y+dy*travel;
     const type=e.type;
@@ -1328,12 +1360,75 @@
           shape([[-.07,-.5],[-.14,-.18],[-.1,-.21]],color);
         }
       });
-    }else if(type==="damage_adjacent_all"||type==="metaltide"){
-      const n=type==="metaltide"?7:2;
-      for(let i=0;i<n;i++){
-        const a=Math.PI*2*(i/n+travel*.85);
-        const d=s*(.48+.79*q-.25*hit);
-        sprite(x+Math.cos(a)*d,y+Math.sin(a)*d,a+.56,n===2?1.52:.89,alpha);
+    }else if(type==="damage_adjacent_all"){
+      // A single continuous sweep with an advancing edge.
+      for(let k=6;k>=0;k--){
+        const a=6.7*travel-.7-k*.155;
+        const d=s*(.51+.72*q-.29*hit);
+        sprite(x+Math.cos(a)*d,y+Math.sin(a)*d,a+.38,1.49,k?alpha*.27*(1-k/7)*q:alpha);
+      }
+    }else if(style==="metal"){
+      const tide=type==="metaltide";
+      for(let i=-3;i<=3;i++){
+        const f=easeOut(clamp01(q*1.55-Math.abs(i)*.17));
+        const a=tide?i*.89+travel*1.6:i*.14;
+        const gap=tide?.55+hit*.3:0;
+        local(x2+s*(tide?Math.sin(a)*gap:i*.12),y2+s*(tide?-Math.cos(a)*gap:.43),a,()=>{
+          const h=f*(1.42-.19*Math.abs(i))*(1-hit*.58);
+          shape([[-.126,0],[0,-h],[.134,0],[0,.08]],"#342c38");
+          shape([[-.112,0],[0,-h],[.012,-h*.19]],"#fff9d1");
+          shape([[0,-h],[.124,0],[.013,-h*.19]],"#a47629");
+          shape([[-.112,0],[.013,-h*.19],[.124,0],[0,.06]],"#f5bf43");
+        });
+      }
+    }else if(type==="riftslash"){
+      sprite(X,Y,angle-1.1+travel*1.5,1.25,alpha*(1-hit));
+      local(x2,y2,-.67,()=>{
+        const w=.29*Math.sin(q*1.57)*(1-hit);
+        shape([[-1.19,0],[-.23,-w],[1.19,0],[.12,w]],"#73fff7",alpha*q);
+        shape([[-1.1,0],[-.22,-w*.85],[1.04,0],[.1,w*.85]],"#0d1029",alpha*q);
+        for(let i=0;i<13;i++)shard((rand(i)-.5)*s*1.8,s*w*(i%2?1:-1),p*6+i,s*.11,s*.05,i%2?color:"#ffefa3",alpha*q);
+      });
+    }else if(type==="qiankun"){
+      const a=angle+(1-travel)*2.65;
+      sprite(X,Y,a,1.51,alpha);
+      for(let j=-1;j<=1;j++)shard(X,Y+j*s*.16,angle,s*.72,s*.045,color,alpha*q*(1-hit));
+    }else if(type==="weaponHit"){
+      if(e.motif==="claw"){
+        for(let j=-1;j<=1;j++)shard(X+s*j*.17,Y,-1.04,s*(.4+.42*q),s*.046,"#f4efdc",alpha);
+      }else if(e.motif==="spark"){
+        const path=new Array(13).fill(0).map((_,j)=>{
+          const f=j/12,off=(rand(j+Math.floor(p*10))-.5)*s*.42*Math.sin(Math.PI*f);
+          return [x+(X-x)*f-off*Math.sin(angle),y+(Y-y)*f+off*Math.cos(angle)];
+        });
+        ctx.beginPath();for(const point of path)ctx.lineTo(...point);
+        ctx.globalAlpha=alpha;ctx.lineWidth=s*.088;ctx.strokeStyle="#439bff";ctx.stroke();
+        ctx.lineWidth=s*.032;ctx.strokeStyle="#fff";ctx.stroke();
+      }else if(e.motif){
+        const ink={orb:e.hero==="mage"?"#53ceff":"#bc6aff",fire:"#ff722c",gravity:"#7137cc",glass:"#cbb8ff",blood:"#ed284d",soul:"#aeff59"}[e.motif];
+        local(X,Y,angle,()=>{
+          for(let i=0;i<10;i++){
+            const f=rand(i),d=(rand(i+13)-.5)*s*.38;
+            shard(-s*.52*f,d,Math.PI+(e.motif==="glass"?p*6+i:d/s),s*(.16+f*.25),s*.044,i%3?ink:"#fff",alpha*.83);
+          }
+          if(e.motif!=="glass"){
+            const g=ctx.createRadialGradient(0,0,0,0,0,s*.28);
+            g.addColorStop(0,e.motif==="gravity"?"#10091f":"white");g.addColorStop(.55,ink);g.addColorStop(1,ink+"00");
+            ctx.fillStyle=g;ctx.globalAlpha=alpha;ctx.fillRect(-s*.3,-s*.3,s*.6,s*.6);
+          }
+        });
+      }else{
+      const swing=["axe","broadsword","scimitar","katana","phoenix",0].includes(id);
+      const a=angle+(swing?1.48*(travel-1)+hit*.65:0);
+      const back=s*(1-travel)*.42;
+      const rot=id===2?a+1.57+(travel-1)*1.57:id===7||id===8?0:a;
+      sprite(X-back*Math.cos(a),Y-back*Math.sin(a),rot,id==="dagger"?.91:1.23,alpha*(1-hit),id===7&&dx<0);
+      if(e.hero==="cang")for(let i=0;i<10;i++)shard(X-s*.32*Math.cos(angle),Y+s*.18*Math.sin(5*p+i),angle,s*.25,s*.018,"#79ecff",alpha*.7);
+      }
+    }else if(type==="dash"){
+      for(let j=-1;j<=1;j++){
+        const a=angle+j*(1.21-.68*travel);
+        sprite(X+Math.cos(a)*s*.37,Y+Math.sin(a)*s*.37,a,1.43-Math.abs(j)*.21,alpha*(j?.84:1));
       }
     }else if(type==="ziwei"||type==="exile"||type==="voidstep"||type==="blink"){
       for(let i=0;i<2;i++)local(i?x2:x,i?y2:y,type==="voidstep"?.38:0,()=>{
@@ -1379,9 +1474,15 @@
         }
       }
     }else if(type==="tianwei"){
-      for(let i=-2;i<=2;i++){
-        const z=clamp01((q*1.35-.16*Math.abs(i)));
-        sprite(x2+i*s*.23,y2-s*(1-z*z)*2.25,1.57+i*.12,1.55-Math.abs(i)*.18,alpha);
+      const height=s*2.8*(1-q*q);
+      for(let i=-3;i<=3;i++){
+        const d=i*.18;
+        shard(x2+d*s,y2-height, -1.57,s*(2.2-Math.abs(d)*2),s*.095,i%2?"#fff5cb":"#ffad25",alpha*q*.7);
+      }
+      sprite(x2,y2-height,1.57,1.94,alpha);
+      if(hit)for(let i=0;i<12;i++){
+        const a=i*Math.PI/6;
+        shard(x2,y2,a,s*easeOut(hit)*1.53,s*.045,color,alpha);
       }
     }else if(type==="tianyan"){
       local(x,y,angle,()=>{
@@ -1468,6 +1569,13 @@
       sprite(type==="guardianIntercept"?X:x2,y2+s*(.45*(1-easeOut(q))-.28*hit),0,.4+easeOut(q)*.95-.14*hit,alpha,dx<0);
     } else if(style==="cut"){
       const sweep=angle-1.45+travel*2.15;
+      if(type==="thunderblade"||type.startsWith("susano")){
+        ctx.save();ctx.translate(X,Y);ctx.rotate(sweep);ctx.globalAlpha=alpha;
+        ctx.beginPath();ctx.moveTo(-s*.54,0);
+        for(let i=1;i<=14;i++)ctx.lineTo(s*(i*.094-.54),s*(rand(i+Math.floor(p*14))-.5)*.25);
+        ctx.strokeStyle=type==="thunderblade"?"#b778ff":"#638aff";ctx.lineWidth=s*.062;ctx.stroke();
+        ctx.strokeStyle="white";ctx.lineWidth=s*.012;ctx.stroke();ctx.restore();
+      }
       if(type==="riftslash"||type==="crosstep"||type==="susano_dash"){
         local(x2,y2,angle-.83,()=>{
           const w=.14*(1-hit)*q;
@@ -1496,6 +1604,40 @@
         ctx.strokeStyle="#17142a";ctx.lineWidth=s*.059;ctx.stroke();
         ctx.strokeStyle=color;ctx.lineWidth=s*.031;ctx.stroke();
         ctx.strokeStyle="#fff";ctx.lineWidth=s*.009;ctx.stroke();ctx.restore();
+      }
+    } else if(type==="raikiri"){
+      // Keep the leading edge above the victim even on the top row.
+      const h=Math.min(y2+2,s*3.9), lean=(x2>W/2?-1:1)*(h<s?.94:.34);
+      const phase=Math.floor(p*14),power=e.strong?1.35:.86;
+      const rootX=x2+s*lean;
+      const front=clamp01((p-.105)/.285);
+      const fade=clamp01(p*12)*(1-hit)**1.4*(.8+.2*Math.cos(hit*24));
+      function arc(nodes,w,k){
+        ctx.save();ctx.lineJoin="round";ctx.lineCap="round";ctx.beginPath();
+        for(const [a,b] of nodes)ctx.lineTo(a,b);
+        for(const [width,ink,opacity] of [[3.7,"#7227ff",.24],[1.78,color,.72],[.76,"#f2f6ff",1]]){
+          ctx.strokeStyle=ink;ctx.lineWidth=s*w*width;ctx.globalAlpha=fade*k*opacity;ctx.stroke();
+        }
+        ctx.restore();
+      }
+      const spine=[];
+      for(let j=0;j<=22;j++){
+        const f=Math.min(front,j/22);
+        const u=rootX+(x2-rootX)*f+s*(rand(j+phase*31)-.5)*.41*Math.sin(f*Math.PI);
+        const v=y2-h*(1-f);
+        spine.push([u,v]);
+        if(j%4===2&&f<front){
+          const side=j%8===2?1:-1;
+          arc([[u,v],[u+s*side*.29,v+s*.1],[u+s*side*.22,v+s*.19],
+            [u+s*side*(.44+rand(j)*.4),v+s*.49]],.019,.84);
+        }
+        if(f===front)break;
+      }
+      arc(spine,.064*power,1);
+      if(hit)for(let j=0;j<9;j++){
+        const a=j*2.4,d=s*(.38+rand(j)*.64)*easeOut(hit*2-hit*hit);
+        arc([[x2,y2],[x2+Math.cos(a+.29)*d*.53,y2+Math.sin(a+.29)*d*.46],
+          [x2+Math.cos(a)*d,y2+Math.sin(a)*d*.7]],.017,1);
       }
     } else if(style==="storm"){
       for(let k=0;k<5;k++){
@@ -1529,9 +1671,9 @@
         });
       }
     } else {
-      const weapon=id===1||id===0;
+      const weapon=id===1||typeof id==="string";
       const rot=id===8?0:weapon?angle:(dx<0?Math.atan2(-dy,-dx):angle)*.42;
-      const size=(weapon?1.48:1.8)*(.54+.46*easeOut(q)+hit*.12);
+      const size=(id==="dagger"?1.05:weapon?1.48:1.8)*(.54+.46*easeOut(q)+hit*.12);
       if(q>0)for(let i=0;i<14;i++){
         const f=Math.max(0,travel-rand(i)*.86),off=(rand(i+30)-.5)*s*.55;
         shard(x+dx*f-Math.sin(angle)*off,y+dy*f+Math.cos(angle)*off,angle,
@@ -1549,9 +1691,10 @@
           shard(X+Math.cos(angle)*s*f,Y+Math.sin(angle)*s*f+s*(rand(j+11)-.5)*f,angle,s*.23,s*.068,j%3?color:"#fff3ac",alpha*(1-f));
         }
       }
+      if(id==="dagger")sprite(X+Math.sin(angle)*s*.24,Y-Math.cos(angle)*s*.24,angle+.3,size*.88,alpha*(1-hit));
       sprite(X,Y,rot,size,alpha*(1-hit),!weapon&&dx<0);
     }
-    if(hit && type!=="meteor" && !["grace","ward","drain","force"].includes(style)){
+    if(hit && type!=="weaponHit" && type!=="meteor" && !["grace","ward","drain","force"].includes(style)){
       const d=easeOut(hit);
       for(let i=0;i<32;i++){
         const a=i*2.4, len=s*(.24+rand(i)*.94);
@@ -1563,7 +1706,7 @@
   }
   const styles = {
     cut:["dash","damage_adjacent_all","thunderblade","susano_dash","susanoo_dash","riftslash","shadowfang","crosstep"],
-    spear:["charge","dragonCharge","chase","metalpierce","raikiri","damage_line"],
+    spear:["charge","dragonCharge","chase","damage_line"],
     arrow:["skyarrow","susano_arrow","susanoo_arrow"],
     hammer:["warhammer","push","titanSmash","titanStart"],
     dragon:["dragonbreath","dragonBreach","dragonAwaken"],
@@ -1573,9 +1716,9 @@
     palm:["divinepalm","meditate","meditatePulse"],
     armor:["guardianMark","guardianIntercept","shield_ally","shield_self","metalarmor","waterGuard","titanGuard","metalGuard"],
     chain:["susano_pull","susanoo_pull","wxt","bondLink","bondTrigger","steal","qiankun"],
-    storm:["thunder","elementThunder","tianwei","tianyan"],
+    metal:["metalpierce","metaltide"],storm:["raikiri","thunder","elementThunder","tianwei","tianyan"],
     grace:["heal","holyDomain","divineGrant","elementLegacy","soulRevive","undeadArmy","refresh"],
-    rift:["timeStop","voidstep","timeReturn","timeBlast","timeAnchor","exile","ziwei","mirrorShift","mirrorSummon","mirrorBreak","freeze","blink","metaltide"],
+    rift:["timeStop","voidstep","timeReturn","timeBlast","timeAnchor","exile","ziwei","mirrorShift","mirrorSummon","mirrorBreak","freeze","blink"],
     roots:["elementWood","root"], flame:["elementFire","blackflame","damage_single"],
     drain:["bloodburst","soulClear","soulsteal","soulstealWave","soulBrand"],
     omen:["meteor"],force:["elementWind","shenluo","passive"]
@@ -1598,20 +1741,20 @@
     }
     if(m.type==="exile"&&validPos(m.to))target=m.to;
     if(!validPos(target)||recall)target=c;
-    const sprite=["tianwei","ziwei"].includes(m.type)?0:{cut:0,spear:0,arrow:1,hammer:2,dragon:3,surf:4,wolf:5,armor:6,raven:7,palm:8}[style];
+    const sprite=skillArms[m.type]??{arrow:1,hammer:2,dragon:3,surf:4,wolf:5,armor:6,raven:7,palm:8}[style];
     const ice=m.form==="ice",gold=["skyarrow","tianwei","ziwei"].includes(m.type);
-    const color=gold?"#ffd76e":ice?"#82eaff":({
+    const color=({raikiri:"#aa79ff",thunderblade:"#b779ff",susano_dash:"#796bff",dash:"#fa3846",charge:"#ff5959",metalpierce:"#ffd375",metaltide:"#ffbd40",qiankun:"#ffd360",riftslash:"#58fff3"})[m.type]|| (gold?"#ffd76e":ice?"#82eaff":({
       arrow:"#ac68ff",hammer:"#ffb356",dragon:"#ff7526",surf:"#83e6ff",wolf:"#e9f6ff",
       palm:"#ffca48",raven:"#a76fff",storm:m.heroId==="jade"?"#ffd362":"#839bff",
       roots:"#83cb56",flame:m.type==="blackflame"?"#9950ff":"#ff862a",drain:"#ec315c",
       grace:"#fff3ae",rift:"#70dcff",chain:m.type.includes("susano")?"#bb93ff":col
-    })[style]||col;
+    })[style]||col);
     const x=px(origin.c),y=py(origin.r),s=geo.cell;
     cinematicPose(m,CINEMATIC[m.type]||style,c,target,color);
     const ward=style==="armor"||(!validPos(m.target)&&["dragonAwaken","wolfShift","fullMoon","meditate","meditatePulse","crowPulse"].includes(m.type));
     const dests=["qiankun","soulstealWave"].includes(m.type)?points(m.targets):m.type==="titanSmash"?cells:m.type==="blackflame"||m.type==="metalpierce"?cells:m.type==="raikiri"?hits:[];
     if(!dests.length)dests.push(target);
-    const ms=style==="hammer"?870:style==="cut"?560:style==="arrow"?680:760;
+    const ms=m.type==="raikiri"?880:style==="hammer"?870:style==="cut"?560:style==="arrow"?680:760;
     const moving=m.type==="chase"&&m.stage===1||/^(ziwei|dash|charge|blink|timeReturn|mistdash|wolfDash|dragonCharge|dragonBreach|susanoo?_dash|crosstep|riftslash|voidstep|stealth|shuidiao|duanlang)$/.test(m.type)||m.type==="thunderblade"&&m.stage!==2;
     const end=m.type==="thunderblade"?c:validPos(m.to)?m.to:path.at(-1)||target;
     const start=validPos(m.from)?m.from:c;
@@ -1624,12 +1767,12 @@
     if(dests.length===1)push({kind:"cinemaFocus",x,y,x2:px(target.c),y2:py(target.r),r:s*1.35,color,dur:ms});
     dests.slice(0,12).forEach((v,i)=>{
       const x2=px(v.c),y2=py(v.r);
-      push({kind:"painted",type:m.type,stage:m.stage,count:m.count,
+      push({kind:"painted",type:m.type,stage:m.stage,count:m.count,strong:v.hitDmg>=2,
         image:m.type==="undeadArmy"?portrait("minion"):m.type==="titanStart"?portrait("hillking"):null,
         style:ward?"ward":style,id:sprite,x,y,x2,y2,color,ice,gold,seed:i+v.r*6+v.c,dur:ms,delay:i?dur(45*i):0});
-      if(["storm","hammer","force"].includes(style))push({kind:"crack",x:x2,y:y2,r:s*.94,color,n:8,dur:430,delay:dur(ms*.55)});
+      if(["storm","hammer","force","metal"].includes(style))push({kind:"crack",x:x2,y:y2,r:s*.94,color,n:8,dur:430,delay:dur(ms*(m.type==="raikiri"?.39:.55))});
     });
-    if(["storm","hammer"].includes(style))later(()=>{if(motionOK())shake(3)},dur(ms*.55));
+    if(["storm","hammer"].includes(style))later(()=>{if(motionOK())shake(3)},dur(ms*(m.type==="raikiri"?.39:.55)));
     return true;
   }
 
@@ -2605,6 +2748,10 @@
       case "raikiri": {
         // 鹰佐·雷劈：蓄电 → 第一格短雷 → 第二格强雷
         const hits = m.hits || [];
+        if(staged){
+          for(const h of hits)addMark("thunder",h.r,h.c,"#be9aff",3400);
+          break;
+        }
         push({ kind: "crack", x, y, r: geo.cell * 0.55, color: "#a78bfa", dur: dur(380), n: 7 });
         push({ kind: "ring", x, y, r0: geo.cell * 0.2, r1: geo.cell * 0.6, color: "#c4b5fd", width: 2.4, dur: dur(340) });
         hits.forEach((h, i) => {
@@ -2783,7 +2930,7 @@
         const sx = tx !== null ? tx : x, sy = ty !== null ? ty : y;
         push({ kind: "rune", x: sx, y: sy, r: geo.cell * 0.4, color: "#fbbf24", sides: 5, dur: dur(700) });
         push({ kind: "ring", x: sx, y: sy, r0: geo.cell * 0.5, r1: geo.cell * 0.18, color: "#fbbf24", width: 2.5, dur: dur(600) });
-        push({ kind: "swords", x: sx, y: sy, count: 3, r: geo.cell * 0.42, color: "#fde68a", dur: dur(700), alpha: 0.7, dir: -1 });
+        push({kind:"text",x:sx,y:sy-geo.cell*.24,text:"✦  ★  ✦",color:"#ffd95c",size:17,dur:750,rise:13});
         push({ kind: "text", x: sx, y: sy - geo.cell * 0.5, text: "眩晕 2 回合", color: "#fbbf24", size: 14, dur: dur(900), rise: 20 });
         break;
       }
@@ -2892,6 +3039,8 @@
   /* ---------------- 武器轨迹：剑气 / 火焰 / 雷电 ---------------- */
   function weaponTrail(m) {
     if (!opts.enabled || !m || !m.from || !m.to) return;
+    // The weapon renderer already supplies the strike. Avoid a duplicate generic slash.
+    if (attackArms[m.heroId]!=null || attackEffects[m.heroId]) return;
     const x0 = px(m.from.c), y0 = py(m.from.r), x1 = px(m.to.c), y1 = py(m.to.r);
     const ang = Math.atan2(y1 - y0, x1 - x0);
     const kind = m.kind || "blade";
