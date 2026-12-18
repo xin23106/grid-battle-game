@@ -3,7 +3,6 @@
   const scenes = [
     { id: "starfall", name: "星渊遗迹" },
     { id: "ember", name: "熔火圣殿" },
-    { id: "jade", name: "翡翠天庭" },
     { id: "frost", name: "霜月雪原" },
     { id: "nether", name: "幽冥战场" },
   ];

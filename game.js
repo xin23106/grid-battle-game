@@ -110,7 +110,6 @@ let holyDomainSeq = 0;
 const SUMMON_DEFS = {
   minion: { id: "minion", name: "小亡灵", icon: "💀", hp: 2, tag: "亡灵召唤物", sfx: "undead",
     desc: "亡灵军团召唤物：2 点生命，普通攻击 1 点；可以移动、攻击、参与夹击，不能使用技能，死亡后直接移除且不再留下十字架。", skill: null },
-  jade_soldier: { id: "jade_soldier", name: "翡翠士兵", icon: "🟢", hp: 2, tag: "第三方单位", sfx: "metal", skill: null },
   nether_lord: { id: "nether_lord", name: "幽冥领主", icon: "👹", hp: 4, tag: "中立领主", sfx: "undead", skill: null },
 };
 /* ---- 纯表现层：逻辑坐标与视觉坐标分离 ---- */

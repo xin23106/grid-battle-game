@@ -33,7 +33,7 @@
     return {
       uid: api().allocUnitUid(), heroId: kind, player: 0, hp, maxHp: hp, shield: 0, shieldLayers: [], frozen: 0,
       statuses: {}, skillTurnUsed: {}, usesLeft: 0, usesArr: [], swords: 0,
-      neutral: true, neutralKind: kind, neutralNoFlank: true, active: kind === "jade_soldier", targetUid: 0,
+      neutral: true, neutralKind: kind, neutralNoFlank: true, active: false, targetUid: 0,
     };
   }
   function placeNeutral(kind, hp, cell) {
@@ -73,13 +73,18 @@
       const lava = new Set(state.lava.map((p)=>key(p.r,p.c)));
       for (const u of board().flat().filter((v)=>unit(v) && v.player===player)) {
         const p=posOf(u); if (!p || !lava.has(key(p.r,p.c))) continue;
-        log(`🌋 岩浆灼烧：${u.player ? "玩家"+u.player+"·" : ""}${u.heroId === "jade_soldier" ? "翡翠士兵" : "英雄"} 受到 0.5 点伤害。`);
+        log(`🌋 岩浆灼烧：${u.player ? "玩家"+u.player+"·" : ""}英雄 受到 0.5 点伤害。`);
         api().applyDamage(u,.5,"scene",null);
       }
     }
     if (state.id === "starfall" && state.starWarnings.length) {
       const due = [];
-      for (const w of state.starWarnings) { w.turns -= 1; if (w.turns <= 0) due.push(w); }
+      // Count each side once, even when a march card grants consecutive turns.
+      for (const w of state.starWarnings) {
+        w.pending = (w.pending || [1, 2]).filter(id => id !== player);
+        w.turns = w.pending.length;
+        if (!w.turns) due.push(w);
+      }
       for (const w of due) {
         const target = board()[w.r][w.c];
         log(`☄ 星渊陨石坠落在 (${w.r+1},${w.c+1})${unit(target) ? "，造成 1 点伤害" : "，落点无人"}。`);
@@ -96,14 +101,10 @@
     if (endedPlayer !== 2) return;
     state.round += 1;
     if (state.id === "starfall" && state.round % 3 === 0) {
-      state.starWarnings = sample(allCells(),4).map((p)=>({...p,turns:1}));
-      log("☄ 星渊异动：4 个格子出现陨石预警，将在下一回合结束时坠落并造成 1 点伤害。");
+      state.starWarnings = sample(allCells(),4).map((p)=>({...p,turns:2,pending:[1,2]}));
+      log("☄ 星渊异动：4 个格子出现陨石预警，双方各结束一个回合后坠落，命中造成 1 点伤害。");
     }
-    if (state.id === "jade" && state.round % 4 === 0) {
-      const cells=sample(emptyCells(),2); cells.forEach((p)=>placeNeutral("jade_soldier",2,p));
-      log("🟢 翡翠天庭：2 名 2 血翡翠士兵苏醒，各自获得独立行动并追击最近单位。");
-    }
-    if (state.id === "jade" || state.id === "nether") neutralPhase();
+    if (state.id === "nether") neutralPhase();
   }
 
   function candidatesFor(u) {
@@ -131,7 +132,7 @@
       }
       const np=posOf(u), tp=posOf(hit.t); d=np&&tp?Math.abs(np.r-tp.r)+Math.abs(np.c-tp.c):99;
       if (d===1) {
-        log(`${u.neutralKind==="nether_lord"?"👹 幽冥领主":"🟢 翡翠士兵"} 攻击目标，造成 1 点伤害。`);
+        log(`👹 幽冥领主 攻击目标，造成 1 点伤害。`);
         api().applyDamage(hit.t,1,"scene",u);
       }
     }
@@ -160,7 +161,7 @@
     if (!target || !target.neutral) return false;
     board()[pos.r][pos.c]=null;
     if (target.neutralKind==="nether_lord" && source) grantTalisman(source.player);
-    log(`${target.neutralKind==="nether_lord"?"👹 幽冥领主":"🟢 翡翠士兵"} 被击败。`);
+    log(`👹 幽冥领主 被击败。`);
     if (window.BFX) window.BFX.death({r:pos.r,c:pos.c,color:target.neutralKind==="nether_lord"?"#a855f7":"#34d399"});
     return true;
   }
@@ -173,7 +174,7 @@
     }
     for (const w of state.starWarnings) {
       const c=cells[w.r*SIZE+w.c]; if (!c) continue; c.classList.add("scene-meteor-cell");
-      const el=document.createElement("span"); el.className="scene-meteor"; el.innerHTML=`<b>☄</b><small>${w.turns}</small>`; c.appendChild(el);
+      const el=document.createElement("span"); el.className="scene-meteor"; el.title=w.turns===2?"双方各结束一个回合后坠落":"另一方结束回合后坠落"; el.innerHTML=`<b>☄</b><small>${w.turns}</small>`; c.appendChild(el);
     }
     cells.forEach((c,i) => {
       const u=board()[Math.floor(i/SIZE)]?.[i%SIZE];
@@ -183,7 +184,7 @@
     if(wrap){
       let badge=wrap.querySelector('.scene-rule-badge');
       if(!badge){badge=document.createElement('div');badge.className='scene-rule-badge';wrap.appendChild(badge);}
-      const text={starfall:'每3回合 · 4格陨石',ember:'5格岩浆 · 回合末-0.5',jade:'每4回合 · 翡翠士兵',frost:'双方各2根永久石柱',nether:'4血领主 · 击败得锦囊'}[state.id]||'';
+      const text={starfall:'每3轮预警4格 · 双方各行动一回合后落下',ember:'5格岩浆 · 回合末-0.5',frost:'双方各2根永久石柱',nether:'4血领主 · 击败得锦囊'}[state.id]||'';
       badge.innerHTML=`<b>场景规则</b><span>${text}</span><small>第 ${state.round||0} 回合</small>`;
     }
   }

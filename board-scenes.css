@@ -101,20 +101,7 @@
   animation-duration: 9s;
 }
 
-/* 3 · 翡翠天庭 */
-.board-wrap.scene-jade {
-  --scene-accent: #6ee7b7; --scene-accent-2: #fde68a;
-  --scene-glow: rgba(16, 185, 129, .20); --scene-panel: rgba(5, 29, 27, .96);
-  --scene-grid: rgba(110, 231, 183, .10);
-}
-.board-wrap.scene-jade::before {
-  background:
-    radial-gradient(ellipse at 18% 22%, rgba(253,230,138,.13), transparent 22%),
-    repeating-radial-gradient(ellipse at 50% 120%, transparent 0 31px, rgba(110,231,183,.08) 32px 34px, transparent 36px 58px),
-    linear-gradient(115deg, transparent 40%, rgba(255,255,255,.045) 50%, transparent 60%);
-}
-
-/* 4 · 霜月雪原 */
+/* 3 · 霜月雪原 */
 .board-wrap.scene-frost {
   --scene-accent: #bae6fd; --scene-accent-2: #60a5fa;
   --scene-glow: rgba(125, 211, 252, .22); --scene-panel: rgba(8, 25, 45, .96);
@@ -129,7 +116,7 @@
   animation-duration: 13s;
 }
 
-/* 5 · 幽冥战场 */
+/* 4 · 幽冥战场 */
 .board-wrap.scene-nether {
   --scene-accent: #c084fc; --scene-accent-2: #4ade80;
   --scene-glow: rgba(147, 51, 234, .23); --scene-panel: rgba(18, 7, 30, .97);
