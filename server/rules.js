@@ -378,8 +378,7 @@ function processTimeAnchorsStartS(s, player) {
       if (inB(rr, cc)) cells.push([rr, cc]);
     }
     slog(s, "🌌 破空·延迟时空爆发：" + uname(s, caster) + " 当前位置的九宫格开始塌缩");
-    for (const [rr, cc] of cells) {
-      const t = s.board[rr][cc];
+    for (const t of areaUnitsS(s, cells)) {
       if (isUnit(t) && !t.sword && t.player !== caster.player) {
         applyDamage(s, t, 2, caster);
       }
@@ -689,6 +688,14 @@ function findUnitByUidS(s, uid) {
     if (u && u.uid === uid && isUnit(u)) return u;
   }
   return null;
+}
+function areaUnitsS(s, cells) {
+  const units = new Set();
+  for (const [r,c] of cells) {
+    const v = unitAtS(s, r,c);
+    if (isUnit(v)) units.add(v);
+  }
+  return [...units];
 }
 function unitAtS(s, r, c) {
   if (!inB(r, c)) return null;
@@ -1011,7 +1018,7 @@ function meditatePulseS(s, u) {
   }
   let remD = Math.max(0, 3 - (md.dealt || 0));
   let remH = Math.max(0, 3 - (md.healed || 0));
-  const enemies = cells.map(([r, c]) => s.board[r][c]).filter((t) => isUnit(t) && t.player !== u.player);
+  const enemies = areaUnitsS(s, cells).filter(t=>t.player !== u.player);
   enemies.sort((a, b) => { const pa = findPos(s, a), pb = findPos(s, b); return (pa.r - pb.r) || (pa.c - pb.c); });
   let hits = 0, heals = 0;
   for (const e of enemies) {
@@ -1057,7 +1064,7 @@ function resetThunderbladeS(u) {
 function raikiriDirInfoS(s, u, r, c, dr, dc) {
   const r1 = r + dr, c1 = c + dc;
   if (!inB(r1, c1)) return null;
-  const cell1 = s.board[r1][c1];
+  const cell1 = unitAtS(s, r1,c1) || s.board[r1][c1];
   if (isSword(cell1) || isPillar(cell1)) return null;
   if (isUnit(cell1)) {
     if (cell1.player === u.player) return null;
@@ -1065,7 +1072,7 @@ function raikiriDirInfoS(s, u, r, c, dr, dc) {
   }
   const r2 = r + dr * 2, c2 = c + dc * 2;
   if (!inB(r2, c2)) return null;
-  const cell2 = s.board[r2][c2];
+  const cell2 = unitAtS(s, r2,c2) || s.board[r2][c2];
   if (isSword(cell2) || isPillar(cell2)) return null;
   if (isUnit(cell2) && cell2.player !== u.player) return { hits: [{ r: r2, c: c2, dmg: 2 }] };
   return null;
@@ -1175,8 +1182,7 @@ function resolveMeteorS(s, m) {
   slog(s, "☄ 天罚降临！陨星坠落在 (" + (m.r + 1) + "," + (m.c + 1) + ")，3×3 范围内的敌方英雄受到 " + m.damage + " 点伤害");
   const caster = findUnitByUidS(s, m.casterUid) || { uid: -1, heroId: m.casterHeroId || "ranger", player: m.owner };
   let hit = 0;
-  for (const [rr, cc] of cells) {
-    const v = s.board[rr][cc];
+  for (const v of areaUnitsS(s, cells)) {
     if (!isUnit(v) || v.player === m.owner) continue;
     const dealt = applyDamage(s, v, m.damage, caster);
     hit++;
@@ -1207,7 +1213,7 @@ function applyBlackFlameS(s, player) {
     if (isTimeStopped(u)) continue;
     const p = findPos(s, u);
     if (!p) continue;
-    const f = blackFlameAtS(s, p.r, p.c);
+    const f = titanCellsS(s, u).map(([r,c])=>blackFlameAtS(s, r,c)).find(v=>v && v.owner!==u.player);
     if (!f) continue;
     if (f.owner === u.player) continue; // 黑炎不伤害施放者一方
     const dealt = applyDamage(s, u, 0.5, null);
@@ -1236,8 +1242,7 @@ function crowPulseS(s, u) {
   const cells = crowAreaS(s, u);
   if (!cells.length) return;
   let hit = 0;
-  for (const [r, c] of cells) {
-    const e = s.board[r][c];
+  for (const e of areaUnitsS(s, cells)) {
     if (!isUnit(e) || e === u || e.player === u.player) continue;
     const dealt = applyDamage(s, e, 0.5, u);
     if (dealt > 0) hit++;
@@ -1272,7 +1277,7 @@ const SUSANO_DIAG_S = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
 function susanoDashPlanS(s, u, r, c, dr, dc) {
   const r1 = r + dr, c1 = c + dc, r2 = r + dr * 2, c2 = c + dc * 2;
   if (!inB(r1, c1) || !inB(r2, c2)) return null;
-  const first = s.board[r1][c1];
+  const first = unitAtS(s, r1,c1) || s.board[r1][c1];
   if (isPillar(first) || isSword(first)) return null;
   if (s.board[r2][c2]) return null;
   const target = isUnit(first) && first.player !== u.player ? first : null;
@@ -1307,8 +1312,8 @@ function qiankunTargetsS(s, u) {
     if (dr === 0 && dc === 0) continue;
     const rr = p.r + dr, cc = p.c + dc;
     if (!inB(rr, cc)) continue;
-    const v = s.board[rr][cc];
-    if (isUnit(v) && v.player !== u.player) out.push(v);
+    const v = unitAtS(s,rr,cc);
+    if (isUnit(v) && v.player !== u.player) if (isUnit(v) && !out.includes(v)) out.push(v);
   }
   return out;
 }
@@ -1350,10 +1355,11 @@ function metalPierceInfoS(s, u, r, c, dr, dc) {
   for (let k = 1; k <= 2; k++) {
     const rr = r + dr * k, cc = c + dc * k;
     if (!inB(rr, cc)) break;
-    const cell = s.board[rr][cc];
+    const cell = unitAtS(s, rr,cc) || s.board[rr][cc];
     if (isPillar(cell) || isSword(cell)) break;
     if (!cell) continue;
     if (cell.player === u.player) break;
+    if (!isUnit(cell) || out.includes(cell)) continue;
     out.push(cell);
   }
   return out;
@@ -1365,7 +1371,7 @@ function mistDashPathS(s, u, r, c, dr, dc, maxSteps) {
     const rr = r + dr * k, cc = c + dc * k;
     if (!inB(rr, cc)) break;
     const cell = s.board[rr][cc];
-    if (isPillar(cell) || isHammer(cell)) break;
+    if (isPillar(cell)) break;
     path.push([rr, cc]);
     if (!cell) dest = { r: rr, c: cc };
   }
@@ -1396,7 +1402,7 @@ function applyMistPoisonS(s, player) {
     if (isTimeStopped(u)) continue;
     const p = findPos(s, u);
     if (!p) continue;
-    const m = mistAtS(s, p.r, p.c);
+    const m = titanCellsS(s, u).map(([r,c])=>mistAtS(s, r,c)).find(v=>v && v.owner!==u.player);
     if (!m) continue;
     if (m.owner === u.player) continue; // 己方毒雾不伤己方
     const dealt = applyDamage(s, u, 0.5, null);
@@ -1409,8 +1415,8 @@ function applyMistPoisonS(s, player) {
 function mistBurstS(s, cells, owner) {
   const seen = new Set();
   for (const [r, c] of cells) {
-    const u = isUnit(s.board[r][c]) ? s.board[r][c] : null;
-    if (!u || u.player === owner || seen.has(u.uid)) continue;
+    const u = unitAtS(s, r, c);
+    if (!isUnit(u) || u.player === owner || seen.has(u.uid)) continue;
     seen.add(u.uid);
     const dealt = applyDamage(s, u, 0.5, null);
     if (dealt > 0) slog(s, "☠ 毒雾瞬间侵蚀： " + uname(s, u) + " 受到 0.5 点伤害（余 " + u.hp + "）");
@@ -1555,7 +1561,7 @@ function sceneBeforeTurnEndS(s,player) {
   const st=s.sceneState; if(!st) return;
   if(s.sceneId==="ember") {
     const lava=new Set((st.lava||[]).map(p=>p.r+"_"+p.c));
-    for(const u of unitsOf(s,player).slice()) { const p=findPos(s,u); if(p&&lava.has(p.r+"_"+p.c)){slog(s,"🌋 岩浆灼烧："+uname(s,u)+" 受到 0.5 点伤害");applyDamage(s,u,.5,null);} }
+    for(const u of unitsOf(s,player).slice()) { const p=findPos(s,u); if(p&&titanCellsS(s,u).some(([r,c])=>lava.has(r+"_"+c))){slog(s,"🌋 岩浆灼烧："+uname(s,u)+" 受到 0.5 点伤害");applyDamage(s,u,.5,null);} }
   }
   if(s.sceneId==="starfall"&&st.starWarnings&&st.starWarnings.length) {
     const due=[];
@@ -1564,7 +1570,8 @@ function sceneBeforeTurnEndS(s,player) {
       w.turns=w.pending.length;
       if(!w.turns)due.push(w);
     }
-    for(const w of due){const u=s.board[w.r][w.c];slog(s,"☄ 星渊陨石坠落在 ("+(w.r+1)+","+(w.c+1)+")"+(isUnit(u)?"，造成 1 点伤害":"，落点无人"));if(isUnit(u))applyDamage(s,u,1,null);}
+    const impacted=new Set();
+    for(const w of due){const u=unitAtS(s,w.r,w.c);if(impacted.has(u))continue;if(isUnit(u))impacted.add(u);slog(s,"☄ 星渊陨石坠落在 ("+(w.r+1)+","+(w.c+1)+")"+(isUnit(u)?"，造成 1 点伤害":"，落点无人"));if(isUnit(u))applyDamage(s,u,1,null);}
     st.starWarnings=st.starWarnings.filter(w=>!due.includes(w));
   }
 }
@@ -1708,8 +1715,8 @@ function guixiongVictimsS(s, u) {
   for (let dr = -1; dr <= 1; dr++) {
     for (let dc = -1; dc <= 1; dc++) {
       if (dr === 0 && dc === 0) continue;
-      const t = inB(p.r + dr, p.c + dc) ? s.board[p.r + dr][p.c + dc] : null;
-      if (isUnit(t) && t.player !== u.player) victims.push(t);
+      const t = unitAtS(s, p.r + dr, p.c + dc);
+      if (isUnit(t) && t.player !== u.player && !victims.includes(t)) victims.push(t);
     }
   }
   return victims;
@@ -1945,13 +1952,15 @@ function checkDragonAwakeningS(s, u) {
 
 /* ---------------- 满月狼王·双形态 / 穿越普攻 / 两段冲刺 ---------------- */
 function wolfHumanLandingS(s, u, target) {
-  const p = findPos(s, u), t = target ? findPos(s, target) : null;
-  if (!p || !t) return null;
-  if (Math.abs(t.r - p.r) + Math.abs(t.c - p.c) !== 1) return null;
-  const dr = t.r - p.r, dc = t.c - p.c;
-  const lr = t.r + dr, lc = t.c + dc;
-  if (!inB(lr, lc) || s.board[lr][lc]) return null;
-  return { r: lr, c: lc };
+  const p = findPos(s, u);
+  if (!p || !target) return null;
+  for (const [dr,dc] of DIRS) {
+    let r = p.r + dr, c = p.c + dc;
+    if (unitAtS(s, r,c) !== target) continue;
+    do { r += dr; c += dc; } while (unitAtS(s, r,c) === target);
+    if (inB(r,c) && !s.board[r][c]) return {r,c};
+  }
+  return null;
 }
 function wolfHumanCanAttackS(s, u, target) {
   if (!isWolfHumanS(u) || !target || target.player === u.player) return false;
@@ -2334,14 +2343,19 @@ function knockOutBox3(s, v, boxR, boxC) {
   for (let r = 0; r < SIZE; r++) {
     for (let c = 0; c < SIZE; c++) {
       if (inBox(r, c) || s.board[r][c]) continue;
+      if (isTitanS(v) && (!canTitanFitS(s, v,r,c,false) || titanCellsForAnchorS(r,c).some(([rr,cc])=>inBox(rr,cc)))) continue;
       cand.push({ r, c, d: Math.abs(r - p.r) + Math.abs(c - p.c) });
     }
   }
   if (!cand.length) return null;
   cand.sort((A, B) => A.d - B.d || A.r - B.r || A.c - B.c);
   const dest = cand[0];
-  s.board[dest.r][dest.c] = v;
-  s.board[p.r][p.c] = null;
+  if (isTitanS(v)) {
+    placeTitanFootprintS(s, v, dest.r, dest.c);
+  } else {
+    s.board[dest.r][dest.c] = v;
+    s.board[p.r][p.c] = null;
+  }
   return dest;
 }
 /* ---------------- 天道超：神罗天征 / 万象天引 ---------------- */
@@ -2412,7 +2426,7 @@ function wxtTargetsS(s, u, r, c, dr, dc, stage, player) {
   const out = [];
   if (stage === 2) {
     for (const d of DIRS) {
-      const t = inB(r + d[0], c + d[1]) ? s.board[r + d[0]][c + d[1]] : null;
+      const t = unitAtS(s, r + d[0], c + d[1]);
       if (isUnit(t) && t.player !== player) out.push([r + d[0], c + d[1]]);
     }
     return out;
@@ -2420,18 +2434,18 @@ function wxtTargetsS(s, u, r, c, dr, dc, stage, player) {
   if (stage === 0) {
     const cr = r + dr, cc = c + dc;
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
-      const t = inB(cr + i, cc + j) ? s.board[cr + i][cc + j] : null;
+      const t = unitAtS(s, cr + i, cc + j);
       if (isUnit(t) && t.player !== player) out.push([cr + i, cc + j]);
     }
     return out;
   }
   for (const [rr, cc] of dragonBreathArea(u, r, c, dr, dc)) {
-    const t = inB(rr, cc) ? s.board[rr][cc] : null;
+    const t = unitAtS(s, rr, cc);
     if (isUnit(t) && t.player !== player) out.push([rr, cc]);
   }
   return out;
 }
-function computeDash(s, u, r, c, dr, dc, maxSteps, passHammer = false) {
+function computeDash(s, u, r, c, dr, dc, maxSteps) {
   const steps = maxSteps || 3;
   const hits = []; const seen = new Set(); let dest = null;
   for (let k = 1; k <= steps; k++) {
@@ -2441,10 +2455,7 @@ function computeDash(s, u, r, c, dr, dc, maxSteps, passHammer = false) {
     if (!cell) { dest = { r: rr, c: cc }; continue; }
     if (cell.sword) { dest = { r: rr, c: cc }; continue; }
     if (cell.pillar) break;
-    if (cell.hammer) {
-      if (passHammer) continue;
-      break;
-    }
+    if (isHammer(cell)) continue; // 贯穿型突进不在锤上落脚
     const hitTarget = isTitanPart(cell) ? unitAtS(s, rr, cc) : cell;
     if (!hitTarget) continue;
     if (hitTarget.player === u.player) continue; // 统一突进：友军可穿过，不挡不伤
@@ -2674,20 +2685,24 @@ function hasAnyActionState(s, player) {
     // 鹰佐：雷鸣刀第三段不耗行动；第二段仍需行动
     if (!silenced && !rooted && (u.rbStage || 0) === 2) return true;
     if (!silenced && !s.turnActionUsed && !rooted && (u.rbStage || 0) === 1) return true;
+    if (!s.turnActionUsed && isTitanS(u) && titanAttackPairsS(s, u).some(pair => pair.some(([r, c]) => {
+      const v = unitAtS(s, r, c);
+      return v && v.player !== player && !hiddenFromS(v, player);
+    }))) return true;
     for (const [dr, dc] of DIRS) {
       const nr = pos.r + dr, nc = pos.c + dc;
       if (!inB(nr, nc)) continue;
-      const t = s.board[nr][nc];
+      const t = unitAtS(s, nr, nc) || s.board[nr][nc];
       if (!t) { if (canMove && !s.turnActionUsed) return true; continue; }
       if (isSword(t)) { if (hasSwordPassiveS(u) && canMove && !s.turnActionUsed) return true; continue; }
       if (isUnit(t) && t.player !== player && !hiddenFromS(t, player) && !s.turnActionUsed) return true;
     }
     // 天穹射手：普攻可直线攻击 2 格（跨过中间单位/石柱，但不能斜向）
-    if (u.heroId === "ranger" && !s.turnActionUsed) {
+    if ((u.heroId === "ranger" || isDragonFormS(u)) && !s.turnActionUsed) {
       for (const [dr, dc] of DIRS) {
         const nr = pos.r + dr * 2, nc = pos.c + dc * 2;
         if (!inB(nr, nc)) continue;
-        const t = s.board[nr][nc];
+        const t = unitAtS(s, nr, nc);
         if (isUnit(t) && t.player !== player && !hiddenFromS(t, player)) return true;
       }
     }
@@ -3279,7 +3294,7 @@ function applyAction(state, player, action) {
       return { ok: true, state: s };
     }
     const dragonRange = isDragonFormS(u);
-    const atkDist = minDistToTitanS(s, t, from.r, from.c);
+    const atkDist = Math.abs(r - from.r) + Math.abs(c - from.c);
     const atkRange = (u.heroId === "ranger" || dragonRange) ? 2 : 1;
     if (atkDist < 1 || atkDist > atkRange) return err(atkRange > 1 ? "只能攻击直线 2 格内的目标" : "只能攻击相邻目标");
     if (atkDist === 2 && r !== from.r && c !== from.c) return err((dragonRange ? "龙形态" : "天穹射手") + "普通攻击只能沿同一行/列直线攻击");
@@ -3296,8 +3311,8 @@ function applyAction(state, player, action) {
       for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
         const rr = r + dr, cc = c + dc;
         if (!inB(rr, cc)) continue;
-        const v = s.board[rr][cc];
-        if (!isUnit(v) || v === t || v.player === player) continue;
+        const v = unitAtS(s, rr, cc);
+        if (!isUnit(v) || victims.includes(v) || v === t || v.player === player) continue;
         victims.push(v);
       }
       slog(s, "👁 杨戬发动【天眼】：以 (" + (r + 1) + "," + (c + 1) + ") 为中心产生金色溅射");
@@ -3370,7 +3385,7 @@ function applyAction(state, player, action) {
     const freeAction = skillFreeForS(u, sk); // 结算前判定：追猎会改动 chaseStage，放到最后会翻转结果
     let consumedHere = false; // 追猎第一段在分支内「先扣次数再结算」
     const { r, c } = action.to || {};
-    const t = inB(r, c) ? s.board[r][c] : null;
+    const t = unitAtS(s, r, c) || (inB(r,c) ? s.board[r][c] : null);
     const dist = Math.abs(r - from.r) + Math.abs(c - from.c);
     const av = attackerBonus(s, u); // 猛攻令 / 孤胆：技能伤害 +1
     // 隐身：指向性技能不能指定不可见的敌方渡鸦（范围技能仍可命中其所在格）
@@ -3591,7 +3606,7 @@ function applyAction(state, player, action) {
     } else if (sk.type === "damage_adjacent_all") {
       let any = false;
       for (const [dr, dc] of DIRS) {
-        const e = inB(from.r + dr, from.c + dc) ? s.board[from.r + dr][from.c + dc] : null;
+        const e = unitAtS(s, from.r + dr, from.c + dc);
         if (isUnit(e) && e.player !== player) { applyDamage(s, e, sk.damage + av, u); any = true; }
       }
       if (!any) return err("相邻没有敌人");
@@ -3750,14 +3765,14 @@ function applyAction(state, player, action) {
       s.board[from.r][from.c] = null;
       slog(s, "🌌 " + uname(s, u) + " 发动【破空】，穿梭到 (" + (r + 1) + "," + (c + 1) + ")");
     } else if (sk.type === "dash") {
-      const opt = DIRS.map(([dr, dc]) => computeDash(s, u, from.r, from.c, dr, dc, 3, true))
+      const opt = DIRS.map(([dr, dc]) => computeDash(s, u, from.r, from.c, dr, dc, 3))
                       .find((o) => {
                         const target = o.dest || o.hits[0];
                         return target && target.r === r && target.c === c;
                       });
       if (!opt) return err("突进方向不合法");
       for (const h of opt.hits) {
-        const e = s.board[h.r][h.c];
+        const e = unitAtS(s, h.r, h.c);
         if (isUnit(e) && e.player !== player) applyDamage(s, e, sk.damage + av, u);
       }
       if (opt.dest) {
@@ -3790,7 +3805,7 @@ function applyAction(state, player, action) {
         const opt = findOpt(2, { r: from.r, c: from.c });
         if (!opt) return err("突进方向不合法");
         let grabbed = null;
-        for (const h of opt.hits) { const e = s.board[h.r][h.c]; if (isUnit(e) && e.player !== player) { grabbed = e; break; } }
+        for (const h of opt.hits) { const e = unitAtS(s, h.r, h.c); if (isUnit(e) && e.player !== player) { grabbed = e; break; } }
         if (opt.dest) { s.board[opt.dest.r][opt.dest.c] = u; s.board[from.r][from.c] = null; }
         if (grabbed) applyNegativeStatus(s, grabbed, "grab", { damage: 0, turns: 1, endDamage: sk.grabDamage || 2, source: "水调歌头" });
         u.sdStage = 0;
@@ -3801,7 +3816,7 @@ function applyAction(state, player, action) {
         if (!(rp.r === from.r && rp.c === from.c)) { s.board[rp.r][rp.c] = u; s.board[from.r][from.c] = null; }
         const opt = findOpt(3, rp);
         if (!opt) return err("突进方向不合法");
-        for (const h of opt.hits) { const e = s.board[h.r][h.c]; if (isUnit(e) && e.player !== player) applyDamage(s, e, sk.damage + av, u); }
+        for (const h of opt.hits) { const e = unitAtS(s, h.r, h.c); if (isUnit(e) && e.player !== player) applyDamage(s, e, sk.damage + av, u); }
         if (opt.dest) { s.board[opt.dest.r][opt.dest.c] = u; s.board[rp.r][rp.c] = null; }
         u.sdStage = 1;
       }
@@ -3811,19 +3826,14 @@ function applyAction(state, player, action) {
         if (dragonBreathArea(u, from.r, from.c, ddr, ddc).some(([ar, ac]) => ar === r && ac === c)) { brDir = [ddr, ddc]; break; }
       }
       if (!brDir) return err("龙息方向不合法");
-      const seen = new Set();
-      for (const [ar, ac] of dragonBreathArea(u, from.r, from.c, brDir[0], brDir[1])) {
-        const key = ar + "_" + ac;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const e = s.board[ar][ac];
+      for (const e of areaUnitsS(s, dragonBreathArea(u, from.r, from.c, brDir[0], brDir[1]))) {
         if (isUnit(e) && e.player !== player) applyDamage(s, e, sk.damage + av, u);
       }
     } else if (sk.type === "thunder") {
       const inRange = (Math.abs(r - from.r) <= 1 && Math.abs(c - from.c) <= 1 && !(r === from.r && c === from.c)) ||
         (Math.abs(r - from.r) + Math.abs(c - from.c) === 2 && (r === from.r || c === from.c));
       if (!inRange || !inB(r, c)) return err("雷霆万钧目标不合法");
-      if (t && (t.sword || t.player === player)) return err("目标格不可选");
+      if (t && (!isUnit(t) || t.player === player)) return err("目标格不可选");
       if (t && !t.sword && t.player !== player) {
         applyDamage(s, t, sk.damage + av, u);
         if (findPos(s, t)) randomKnockback(s, t); // 未阵亡才击退
@@ -3840,8 +3850,8 @@ function applyAction(state, player, action) {
       const victims = [];
       for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
         if (dr === 0 && dc === 0) continue;
-        const e = inB(r + dr, c + dc) ? s.board[r + dr][c + dc] : null;
-        if (isUnit(e) && e.player !== player) victims.push(e);
+        const e = unitAtS(s, r + dr, c + dc);
+        if (isUnit(e) && e.player !== player && !victims.includes(e)) victims.push(e);
       }
       let totalDealt = 0;
       let kills = 0;
@@ -3863,7 +3873,7 @@ function applyAction(state, player, action) {
       if (isChase2) {
         // 第二段：客户端已选好目标(action.chaseTarget)与闪身落点(to)
         const ct = action.chaseTarget && action.chaseTarget.r != null ? action.chaseTarget : null;
-        const target2 = ct && inB(ct.r, ct.c) ? s.board[ct.r][ct.c] : null;
+        const target2 = ct && inB(ct.r, ct.c) ? unitAtS(s,ct.r,ct.c) : null;
         if (!isUnit(target2) || target2.player === player || target2.chaseMark !== u.uid) return err("追猎·第二段目标不合法（需带标记的存活敌人）");
         if (!inB(r, c) || s.board[r][c]) return err("闪身落点不合法");
         if (Math.abs(r - ct.r) + Math.abs(c - ct.c) !== 1) return err("闪身必须落在目标相邻格");
@@ -3878,7 +3888,7 @@ function applyAction(state, player, action) {
         if (!opt) return err("追猎方向不合法");
         const hitUnits = [];
         for (const h of opt.hits) {
-          const e = s.board[h.r][h.c];
+          const e = unitAtS(s, h.r, h.c);
           if (isUnit(e) && e.player !== player) { e.chaseMark = u.uid; hitUnits.push(e); }
         }
         // 先扣次数再结算：确保击杀刷新不被尾部扣次数覆盖
@@ -3900,14 +3910,18 @@ function applyAction(state, player, action) {
       for (const e of zAfter) { if (findPos(s, e)) applyDamage(s, e, sk.damage + av, u); } // 重叠区域再结算一次
     } else if (sk.type === "exile") {
       const et = action.exileTarget && action.exileTarget.r != null ? action.exileTarget : null;
-      const target = et && inB(et.r, et.c) ? s.board[et.r][et.c] : null;
+      const target = et && inB(et.r, et.c) ? unitAtS(s,et.r,et.c) : null;
       if (!isUnit(target) || target.player === player) return err("放逐目标不合法（需存活敌人）");
       if (isFormImmuneS(target)) return err("该目标处于无敌形态，无法放逐");
       const cn = CORNERS.find((x) => x.corner.r === r && x.corner.c === c);
       if (!cn || !cornerOk(s, cn)) return err("该墙角不可选（其四宫格内已有英雄）");
       const tp = findPos(s, target);
-      s.board[cn.corner.r][cn.corner.c] = target;
-      s.board[tp.r][tp.c] = null;
+      if (isTitanS(target)) {
+        placeTitanFootprintS(s, target, Math.min(cn.corner.r,SIZE-2), Math.min(cn.corner.c,SIZE-2));
+      } else {
+        s.board[cn.corner.r][cn.corner.c] = target;
+        s.board[tp.r][tp.c] = null;
+      }
     } else if (sk.type === "tianwei") {
       if (!inB(r, c) || s.board[r][c]) return err("天威落点必须是空格");
       s.board[r][c] = u;
@@ -4094,7 +4108,7 @@ function applyAction(state, player, action) {
       setFaceS(u, rdr, rdc);
       slog(s, "⚡ " + uname(s, u) + " 发动【雷劈】，朝向【" + faceNameS(u) + "】");
       for (const hit of info.hits) {
-        const v = s.board[hit.r][hit.c];
+        const v = unitAtS(s, hit.r, hit.c);
         if (!isUnit(v) || v.player === player) continue;
         const nominal = hit.dmg + av;
         applyDamage(s, v, nominal, u);
@@ -4154,7 +4168,7 @@ function applyAction(state, player, action) {
           backstep = true;
         }
         slog(s, backstep ? "💨 鹰佐向反方向后撤一格到 (" + (sr + 1) + "," + (sc + 1) + ")" : "💨 后撤方向被阻挡，鹰佐留在原地");
-        const ft = s.board[br][bc];
+        const ft = unitAtS(s, br, bc);
         if (isUnit(ft) && ft.player !== player) {
           applyDamage(s, ft, (sk.fire || 1) + av, u);
           slog(s, "🔥 鹰佐对雷刀所在格吐火：" + uname(s, ft) + " 受到 " + ((sk.fire || 1) + av) + " 点火焰伤害");
@@ -4173,9 +4187,12 @@ function applyAction(state, player, action) {
         if (blade) {
           const line = tbLineCellsS({ r, c }, blade);
           if (line) {
+            const struck = new Set();
             for (const p of line) {
               if (p.r === r && p.c === c) continue;
-              const cell = s.board[p.r][p.c];
+              const cell = unitAtS(s, p.r,p.c) || s.board[p.r][p.c];
+              if (struck.has(cell)) continue;
+              struck.add(cell);
               if (isPillar(cell)) { slog(s, "🧱 雷击路径被石柱阻挡"); break; }
               if (!isUnit(cell) || cell.player === player) continue;
               applyDamage(s, cell, (sk.line || 1) + av, u);
@@ -4271,8 +4288,7 @@ function applyAction(state, player, action) {
       if (!DIRS.some(([a1, b1]) => a1 === dr && b1 === dc) || !inB(r, c)) return err("鸦天狗：请选择方向");
       setFaceS(u, dr, dc);
       let hit = 0;
-      for (const [rr, cc] of cellsAround3S(r, c)) {
-        const v = s.board[rr][cc];
+      for (const v of areaUnitsS(s, cellsAround3S(r,c))) {
         if (!isUnit(v) || v === u || v.player === player) continue;
         applyDamage(s, v, sk.damage + av, u);
         hit++;
@@ -4305,8 +4321,14 @@ function applyAction(state, player, action) {
       slog(s, "👁 " + uname(s, u) + " 发动【逆转乾坤】，锁定 5×5 范围内 " + plans.length + " 名敌人");
       for (const p of plans) {
         if (!p.to || !findPos(s, p.v)) continue;
-        s.board[p.to.r][p.to.c] = p.v;
-        s.board[p.from.r][p.from.c] = null;
+        if (s.board[p.to.r][p.to.c]) continue;
+        if (isTitanS(p.v)) {
+          if (!canTitanFitS(s, p.v, p.to.r, p.to.c, false)) continue;
+          placeTitanFootprintS(s, p.v, p.to.r, p.to.c);
+        } else {
+          s.board[p.to.r][p.to.c] = p.v;
+          s.board[p.from.r][p.from.c] = null;
+        }
         slog(s, "🌀 逆转乾坤·牵引：" + uname(s, p.v) + " 被拉近到 (" + (p.to.r + 1) + "," + (p.to.c + 1) + ")");
       }
       let totalDealt = 0;
@@ -4346,7 +4368,7 @@ function applyAction(state, player, action) {
       if (!o.dest) return err("雾冲：该方向无法突进（第一格被石柱/边界阻挡）");
       const seen = new Set();
       for (const [rr, cc] of o.path) {
-        const e = s.board[rr][cc];
+        const e = unitAtS(s, rr, cc);
         if (!isUnit(e) || e.player === player || seen.has(e.uid)) continue;
         seen.add(e.uid);
         applyDamage(s, e, sk.damage + av, u);
