@@ -72,7 +72,7 @@
     if (state.id === "ember") {
       const lava = new Set(state.lava.map((p)=>key(p.r,p.c)));
       for (const u of board().flat().filter((v)=>unit(v) && v.player===player)) {
-        const p=posOf(u); if (!p || !lava.has(key(p.r,p.c))) continue;
+        const p=posOf(u); if (!p || !(api().titanCells?.(u) || [[p.r,p.c]]).some(([r,c])=>lava.has(key(r,c)))) continue;
         log(`🌋 岩浆灼烧：${u.player ? "玩家"+u.player+"·" : ""}英雄 受到 0.5 点伤害。`);
         api().applyDamage(u,.5,"scene",null);
       }
@@ -85,8 +85,14 @@
         w.turns = w.pending.length;
         if (!w.turns) due.push(w);
       }
+      const impacted = new Set();
       for (const w of due) {
-        const target = board()[w.r][w.c];
+        const target = api().unitAt?.(w.r,w.c) || board()[w.r][w.c];
+        if (impacted.has(target)) {
+          window.BFX?.meteorImpact?.({r:w.r,c:w.c,cells:[[w.r,w.c]],owner:0});
+          continue;
+        }
+        if (unit(target)) impacted.add(target);
         log(`☄ 星渊陨石坠落在 (${w.r+1},${w.c+1})${unit(target) ? "，造成 1 点伤害" : "，落点无人"}。`);
         if (window.BFX?.meteorImpact) window.BFX.meteorImpact({r:w.r,c:w.c,cells:[[w.r,w.c]],owner:0});
         if (unit(target)) api().applyDamage(target,1,"scene",null);

@@ -202,6 +202,14 @@ function inBounds(r, c) {
 function territoryOf(c) {
   return c < SIDE_COLS ? 1 : 2;
 }
+function areaUnits(cells) {
+  const units = new Set();
+  for (const [r,c] of cells) {
+    const v = unitAt(r,c);
+    if (isUnit(v)) units.add(v);
+  }
+  return [...units];
+}
 function unitAt(r, c) {
   if (!inBounds(r, c)) return null;
   const cell = board[r][c];
@@ -783,13 +791,15 @@ function isWolfHuman(u) {
   return isWolfking(u) && u.wolfForm !== "wolf";
 }
 function wolfHumanLanding(u, target) {
-  const p = findPos(u), t = target ? findPos(target) : null;
-  if (!p || !t) return null;
-  if (Math.abs(t.r - p.r) + Math.abs(t.c - p.c) !== 1) return null;
-  const dr = t.r - p.r, dc = t.c - p.c;
-  const lr = t.r + dr, lc = t.c + dc;
-  if (!inBounds(lr, lc) || board[lr][lc]) return null;
-  return { r: lr, c: lc };
+  const p = findPos(u);
+  if (!p || !target) return null;
+  for (const [dr,dc] of DIRS) {
+    let r = p.r + dr, c = p.c + dc;
+    if (unitAt(r,c) !== target) continue;
+    do { r += dr; c += dc; } while (unitAt(r,c) === target);
+    if (inBounds(r,c) && !board[r][c]) return {r,c};
+  }
+  return null;
 }
 function wolfHumanCanAttack(u, target) {
   if (!isWolfHuman(u) || !target || target.player === u.player) return false;
@@ -1317,7 +1327,8 @@ function computeDashPath(u, r, c, dr, dc, maxSteps) {
     const cell = board[rr][cc];
     if (!cell) { dest = { r: rr, c: cc }; continue; }
     if (isSword(cell)) { dest = { r: rr, c: cc }; continue; }
-    if (isPillar(cell) || isHammer(cell)) break;  // 石柱 / 战争之锤：阻挡突进
+    if (isPillar(cell)) break;
+    if (isHammer(cell)) continue; // 贯穿型突进不在锤上落脚
     const hitTarget = isTitanPart(cell) ? unitAt(rr, cc) : cell;
     if (!hitTarget) continue;
     if (hitTarget.player === u.player) continue;  // 友军：穿过，不挡不伤
@@ -1473,14 +1484,19 @@ function knockOutOfBox3(v, boxR, boxC) {
     for (let c = 0; c < SIZE; c++) {
       if (inBox(r, c)) continue;
       if (board[r][c]) continue;
+      if (isTitan(v) && (!canTitanFit(v,r,c,false) || titanCellsForAnchor(r,c).some(([rr,cc])=>inBox(rr,cc)))) continue;
       cand.push({ r, c, d: Math.abs(r - p.r) + Math.abs(c - p.c) });
     }
   }
   if (!cand.length) return null;
   cand.sort((A, B) => A.d - B.d || A.r - B.r || A.c - B.c);
   const dest = cand[0];
-  board[dest.r][dest.c] = v;
-  board[p.r][p.c] = null;
+  if (isTitan(v)) {
+    placeTitanFootprint(v, dest.r, dest.c);
+  } else {
+    board[dest.r][dest.c] = v;
+    board[p.r][p.c] = null;
+  }
   if (window.BFX) window.BFX.knockback({ from: p, to: dest, color: window.BFX.heroColor(v.heroId) });
   if (window.SFX) window.SFX.play("knockback", { hero: v.heroId });
   return dest;
@@ -1984,8 +2000,7 @@ function processTimeAnchorsStart(player) {
     if (window.BFX) {
       try { window.BFX.cast({ type: "timeBlast", heroId: "timewalker", caster: p, cells }); } catch (e) { /* ignore */ }
     }
-    for (const [rr, cc] of cells) {
-      const t = unitAt(rr, cc);
+    for (const t of areaUnits(cells)) {
       if (t && !t.sword && t.player !== caster.player) {
         const nominal = 2;
         const dealt = applyDamage(t, nominal, "skill", caster);
@@ -2100,18 +2115,22 @@ function hasAnyAction(player) {
     // 鹰佐：雷鸣刀第三段不耗行动；第二段仍需行动
     if (!silenced && !isRooted(u) && (u.rbStage || 0) === 2) return true;
     if (!silenced && !turnActionUsed && !isRooted(u) && (u.rbStage || 0) === 1) return true;
+    if (!turnActionUsed && isTitan(u) && titanAttackPairs(u).some(pair => pair.some(([r, c]) => {
+      const v = unitAt(r, c);
+      return v && v.player !== player;
+    }))) return true;
     for (const [dr, dc] of DIRS) {
       const nr = pos.r + dr;
       const nc = pos.c + dc;
       if (!inBounds(nr, nc)) continue;
-      const t = board[nr][nc];
+      const t = unitAt(nr, nc) || board[nr][nc];
       if (!t) { if (canMove && !turnActionUsed) return true; continue; }
       if (t.sword) { if (hasSwordPassive(u) && canMove && !turnActionUsed) return true; continue; }
       if (isPillar(t)) continue; // 石柱不可攻击、不可进入
       if (t.player !== player && !turnActionUsed) return true;
     }
     // 天穹射手：普攻仅直线 2 格（同一行/列）
-    if (u.heroId === "ranger" && !turnActionUsed) {
+    if ((u.heroId === "ranger" || isDragonForm(u)) && !turnActionUsed) {
       for (const [rr, cc] of cellsWithin(pos.r, pos.c, 2, false)) {
         if (Math.abs(rr - pos.r) + Math.abs(cc - pos.c) !== 2) continue;
         if (rr !== pos.r && cc !== pos.c) continue;
@@ -2277,7 +2296,7 @@ function guixiongVictims(u) {
     for (let dc = -1; dc <= 1; dc++) {
       if (dr === 0 && dc === 0) continue;
       const t = unitAt(pos.r + dr, pos.c + dc);
-      if (t && !t.sword && t.player !== u.player) victims.push(t);
+      if (isUnit(t) && t.player !== u.player && !victims.includes(t)) victims.push(t);
     }
   }
   return victims;
@@ -3095,7 +3114,7 @@ function computeTargets() {
       // 石柱：阻挡移动，也不能被普通攻击
     } else if (isTitanPart(raw)) {
       // 泰坦占位：可攻击敌方泰坦（解析到 2×2 锚点），但仍阻挡进入
-      if (t && t !== u && t.player !== u.player) attackTargets.push([nr, nc]);
+      if (isUnit(t) && t !== u && t.player !== u.player && (!isWolfHuman(u) || wolfHumanCanAttack(u,t))) attackTargets.push([nr, nc]);
     } else if (t && t !== u && t.player !== u.player) {
       if (isWolfHuman(u) && !wolfHumanCanAttack(u, t)) continue;
       attackTargets.push([nr, nc]);
@@ -3107,7 +3126,7 @@ function computeTargets() {
       if (Math.abs(rr - selected.r) + Math.abs(cc - selected.c) !== 2) continue;
       if (rr !== selected.r && cc !== selected.c) continue; // 禁止斜向/折线 2 格
       const t = unitAt(rr, cc);
-      if (t && t.player !== u.player) attackTargets.push([rr, cc]);
+      if (isUnit(t) && t.player !== u.player) attackTargets.push([rr, cc]);
     }
   }
 }
@@ -3204,14 +3223,14 @@ function resolveMeteor(m) {
   if (window.SFX) window.SFX.play("meteorFall", { hero: "ranger" });
   const src = meteorCaster(m);
   let hit = 0;
-  for (const [rr, cc] of cells) {
-    const v = unitAt(rr, cc);
+  for (const v of areaUnits(cells)) {
     if (!v || v.sword || isPillar(v) || v.player === m.owner) continue;
+    const contact = findPos(v);
     const dealt = applyDamage(v, m.damage, "skill", src);
     hit++;
     addLog("☄ 天罚命中：" + label(v) + " 受到 " + m.damage + " 点伤害" +
       (dealt > 0 ? "（实际扣血 " + dealt + "）" : "（护盾 / 闪避 / 减伤后未造成生命伤害）") + "。");
-    fx.push({ r: rr, c: cc, text: "-" + m.damage, kind: "skill" });
+    if (contact && dealt > 0) fx.push({ ...contact, text: "-" + dealt, kind: "skill" });
   }
   if (!hit) addLog("☄ 天罚落点范围内没有敌方英雄，未造成伤害。");
   checkVictory();
@@ -3349,11 +3368,8 @@ function cellsWithin(r, c, range, includeSelf) {
   return res;
 }
 
-/* 阿修罗·剑圣：计算某个方向的突进结果
- * 规则：向前最多 3 格；空格/剑可落点；我方英雄与墙壁阻挡；敌人沿途受伤但不停顿。
- * 返回 { dir, dest, hits }；dest 为空表示该方向不可突进（不合法）。 */
+/* 剑圣穿过英雄和战争之锤；无落点时可原地斩击。 */
 function computeDash(u, r, c, dr, dc) {
-  // 与沧共用统一突进路径（可穿过友军，不伤害友军）
   return computeDashPath(u, r, c, dr, dc, 3);
 }
 
@@ -3436,7 +3452,7 @@ function computeSkillTargets() {
       for (const v of unitsOf(u.player === 1 ? 2 : 1)) {
         if (!(v.soulDebt > 0) || hiddenFrom(v, u.player)) continue;
         const p = findPos(v);
-        if (p) skillTargets.push([p.r, p.c]);
+        if (p) skillTargets.push(...titanCells(v));
       }
       break;
     }
@@ -3476,7 +3492,7 @@ function computeSkillTargets() {
       for (const v of unitsOf(u.player)) {
         const p = findPos(v);
         if (!p || v === u || v.bondGuardianUid != null) continue;
-        skillTargets.push([p.r, p.c]);
+        skillTargets.push(...titanCells(v));
       }
       break;
     }
@@ -3504,7 +3520,7 @@ function computeSkillTargets() {
       for (const [dr, dc] of DIRS) {
         const plan = skyarrowPlan(u, r, c, dr, dc);
         if (!plan || !plan.hit) continue;
-        const p = findPos(plan.hit);
+        const p = plan.target;
         if (!p) continue;
         skillTargets.push([p.r, p.c]);
         dashOptions.push({ kind: "skyarrow-dir", dir: [dr, dc], path: plan.path, target: p });
@@ -3620,7 +3636,7 @@ function computeSkillTargets() {
     case "dash":
       for (const [dr, dc] of DIRS) {
         const opt = computeDash(u, r, c, dr, dc);
-        // 有落点则点落点；整条路都是敌人（无落点）时，只要命中了敌人也允许发动
+        // 有落点则点落点；无落点时，只要命中了敌人也允许发动
         const target = opt.dest || (opt.hits.length ? opt.hits[0] : null);
         if (target) {
           opt.target = target;
@@ -3713,8 +3729,8 @@ function computeSkillTargets() {
         const key = rr + "_" + cc;
         if (seen.has(key)) continue;
         seen.add(key);
-        const t = board[rr][cc];
-        if (t && (t.sword || t.player === u.player)) continue; // 剑刃/友军不可
+        const t = unitAt(rr, cc) || board[rr][cc];
+        if (t && (!isUnit(t) || t.player === u.player)) continue; // 剑刃/友军不可
         skillTargets.push([rr, cc]);
       }
       break;
@@ -3724,7 +3740,7 @@ function computeSkillTargets() {
       // 全地图：所有己方存活英雄
       for (const v of unitsOf(u.player)) {
         const p = findPos(v);
-        if (p) skillTargets.push([p.r, p.c]);
+        if (p) skillTargets.push(...titanCells(v));
       }
       break;
     }
@@ -3734,7 +3750,7 @@ function computeSkillTargets() {
         // 第二段：高亮所有被自己标记的存活敌方英雄
         for (const v of chaseTargetsOf(u)) {
           const p = findPos(v);
-          if (p) skillTargets.push([p.r, p.c]);
+          if (p) skillTargets.push(...titanCells(v));
         }
       } else {
         // 第一段：四个方向的整条线（贯穿到棋盘边界，穿过一切）
@@ -3793,7 +3809,7 @@ function computeSkillTargets() {
         // 第 1 步：全图存活敌方英雄
         for (const v of unitsOf(u.player === 1 ? 2 : 1)) {
           const p = findPos(v);
-          if (p) skillTargets.push([p.r, p.c]);
+          if (p) skillTargets.push(...titanCells(v));
         }
       }
       break;
@@ -4598,8 +4614,7 @@ function applyDamage(target, amount, kind, source, opts) {
   return dmg;
 }
 
-function titanNormalAttack(attacker, target) {
-  const tp = target ? findPos(target) : null;
+function titanNormalAttack(attacker, target, tp = findPos(target)) {
   const pair = tp ? titanPairFor(attacker, tp.r, tp.c) : null;
   if (!pair) {
     addLog("泰坦普攻：请选择与泰坦相邻的连续两格区域。");
@@ -4607,7 +4622,7 @@ function titanNormalAttack(attacker, target) {
     render();
     return;
   }
-  const victims = pair.map(([r, c]) => unitAt(r, c)).filter((v, i, arr) => v && v !== attacker && v.player !== attacker.player && arr.indexOf(v) === i);
+  const victims = pair.map(([r, c]) => unitAt(r, c)).filter((v, i, arr) => isUnit(v) && v !== attacker && v.player !== attacker.player && arr.indexOf(v) === i);
   if (!victims.length) {
     addLog("泰坦普攻：该两格区域内没有敌方英雄。");
     clearSelection();
@@ -4640,7 +4655,8 @@ function titanNormalAttack(attacker, target) {
   afterAction(attacker);
 }
 
-function normalAttack(attacker, target) {
+function normalAttack(attacker, target, contact) {
+  const hitCell = contact && unitAt(contact.r, contact.c) === target ? contact : (target ? findPos(target) : null);
   if (attacker && dragonPendingFor(attacker.player)) {
     addLog("请先选择龙魂觉醒形态（冰龙 / 火龙）。");
     render();
@@ -4648,7 +4664,7 @@ function normalAttack(attacker, target) {
   }
   if (gameMode === "online") {
     const a = attacker ? findPos(attacker) : null;
-    const t = target ? findPos(target) : null;
+    const t = hitCell;
     if (a && t) onlineForward({ type: "attack", from: a, to: t });
     return;
   }
@@ -4683,7 +4699,7 @@ function normalAttack(attacker, target) {
   }
   // 天穹射手 / 龙骑士龙形态：普攻可以打相邻或同一直线 2 格，禁止斜向/折线
   if (attacker.heroId === "ranger" || isDragonForm(attacker)) {
-    const ap = findPos(attacker), tp = findPos(target);
+    const ap = findPos(attacker), tp = hitCell;
     if (ap && tp) {
       const d = Math.abs(ap.r - tp.r) + Math.abs(ap.c - tp.c);
       if (d > 2 || (d === 2 && ap.r !== tp.r && ap.c !== tp.c)) {
@@ -4695,7 +4711,7 @@ function normalAttack(attacker, target) {
     }
   }
   if (isTitan(attacker)) {
-    titanNormalAttack(attacker, target);
+    titanNormalAttack(attacker, target, hitCell);
     return;
   }
   let wolfLanding = null;
@@ -4717,7 +4733,7 @@ function normalAttack(attacker, target) {
   queueUnitFx(attacker.uid, "attack", 0, window.HeroVisuals ? window.HeroVisuals.attackPose(attacker.heroId) : "slash");
   // 记录攻击前的位置：普通攻击若最终击杀目标，攻击者需占据目标原先所在的格子
   const atkBefore = findPos(attacker);
-  const tgtBefore = findPos(target);
+  const tgtBefore = hitCell;
   const res = resolveNormalAttack(attacker, target);
   const aBonus = attackerBonus(attacker); // 猛攻令 +1 / 孤胆 +1
   const ravenBuff = attacker.ravenBuff ? 1 : 0; // 渡鸦·影袭强化 +1
@@ -4768,7 +4784,7 @@ function normalAttack(attacker, target) {
       if (!inBounds(rr, cc)) continue;
       splashCells.push([rr, cc]);
       const v = unitAt(rr, cc);
-      if (!v || v === target || v.player === attacker.player) continue;
+      if (!isUnit(v) || splashTargets.includes(v) || v === target || v.player === attacker.player) continue;
       splashTargets.push(v);
     }
     addLog("👁 杨戬发动【天眼】：" + label(target) + " 为中心，金光向周围扩散。");
@@ -5097,7 +5113,7 @@ function mistDashPath(u, r, c, dr, dc, maxSteps) {
     const rr = r + dr * k, cc = c + dc * k;
     if (!inBounds(rr, cc)) break;
     const cell = board[rr][cc];
-    if (isPillar(cell) || isHammer(cell)) break; // 石柱 / 战争之锤阻挡
+    if (isPillar(cell)) break; // 贯穿锤子，石柱阻挡
     path.push([rr, cc]);                    // 经过的格（英雄/剑刃可穿过）
     if (!cell) dest = { r: rr, c: cc };     // 最远合法空落点
   }
@@ -5137,7 +5153,7 @@ function applyMistPoison(player) {
     if (isTimeStopped(u)) continue;
     const p = findPos(u);
     if (!p) continue;
-    const m = mistAt(p.r, p.c);
+    const m = titanCells(u).map(([r,c])=>mistAt(r,c)).find(v=>v && v.owner!==u.player);
     if (!m) continue;
     if (m.owner === u.player) continue; // 己方施放的毒雾不会伤害己方单位
     const dealt = applyDamage(u, 0.5, "poison", null);
@@ -5208,10 +5224,11 @@ function metalPierceInfo(u, r, c, dr, dc) {
   for (let k = 1; k <= 2; k++) {
     const rr = r + dr * k, cc = c + dc * k;
     if (!inBounds(rr, cc)) break;
-    const cell = board[rr][cc];
+    const cell = unitAt(rr,cc) || board[rr][cc];
     if (isPillar(cell) || isSword(cell)) break;     // 障碍阻挡
     if (!cell) continue;
     if (cell.player === u.player) break;            // 友军阻挡（不伤害、不可越过）
+    if (!isUnit(cell) || out.some(v=>v.unit===cell)) continue;
     out.push({ r: rr, c: cc, unit: cell });
   }
   return out;
@@ -5257,7 +5274,7 @@ function meditatePulse(u) {
   }
   let remD = Math.max(0, 3 - (md.dealt || 0));
   let remH = Math.max(0, 3 - (md.healed || 0));
-  const enemies = cells.map(([r, c]) => unitAt(r, c)).filter((t) => t && t.player !== u.player);
+  const enemies = areaUnits(cells).filter(t=>t.player !== u.player);
   enemies.sort((a, b) => { const pa = findPos(a), pb = findPos(b); return (pa.r - pb.r) || (pa.c - pb.c); });
   let hitCount = 0;
   for (const e of enemies) {
@@ -5305,7 +5322,7 @@ function setFace(u, dr, dc) { u.facing = [dr, dc]; }
 function raikiriDirInfo(u, r, c, dr, dc) {
   const r1 = r + dr, c1 = c + dc;
   if (!inBounds(r1, c1)) return null;
-  const cell1 = board[r1][c1];
+  const cell1 = unitAt(r1,c1) || board[r1][c1];
   if (isPillar(cell1) || isSword(cell1)) return null;
   if (isUnit(cell1)) {
     // 第一格有英雄：无论敌友都会挡住第二格；友军不受伤 → 该方向无有效目标
@@ -5314,7 +5331,7 @@ function raikiriDirInfo(u, r, c, dr, dc) {
   }
   const r2 = r + dr * 2, c2 = c + dc * 2;
   if (!inBounds(r2, c2)) return null;
-  const cell2 = board[r2][c2];
+  const cell2 = unitAt(r2,c2) || board[r2][c2];
   if (isPillar(cell2) || isSword(cell2)) return null;
   if (isUnit(cell2) && cell2.player !== u.player) return { hits: [{ r: r2, c: c2, dmg: 2 }] };
   return null;
@@ -5393,7 +5410,7 @@ function applyBlackFlame(player) {
     if (isTimeStopped(u)) continue;
     const p = findPos(u);
     if (!p) continue;
-    const f = blackFlameAt(p.r, p.c);
+    const f = titanCells(u).map(([r,c])=>blackFlameAt(r,c)).find(v=>v && v.owner!==u.player);
     if (!f) continue;
     if (f.owner === u.player) continue; // 黑炎不伤害施放者一方
     const dealt = applyDamage(u, 0.5, "blackflame", null);
@@ -5427,8 +5444,7 @@ function crowPulse(u) {
   const cells = crowArea(u);
   if (!cells.length) return;
   let hit = 0;
-  for (const [r, c] of cells) {
-    const e = unitAt(r, c);
+  for (const e of areaUnits(cells)) {
     if (!e || e.player === u.player || e === u) continue;
     const dealt = applyDamage(e, 0.5, "skill", u);
     if (dealt > 0) hit++;
@@ -5472,7 +5488,7 @@ const SUSANO_DIAG = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
 function susanoDashPlan(u, r, c, dr, dc) {
   const r1 = r + dr, c1 = c + dc, r2 = r + dr * 2, c2 = c + dc * 2;
   if (!inBounds(r1, c1) || !inBounds(r2, c2)) return null;
-  const first = board[r1][c1];
+  const first = unitAt(r1,c1) || board[r1][c1];
   if (isPillar(first) || isSword(first)) return null;
   if (board[r2][c2]) return null;
   const hit = isUnit(first) && first.player !== u.player ? first : null;
@@ -5512,7 +5528,7 @@ function qiankunTargets(u) {
     const rr = p.r + dr, cc = p.c + dc;
     if (!inBounds(rr, cc)) continue;
     const v = unitAt(rr, cc);
-    if (v && v !== u && v.player !== u.player) out.push(v);
+    if (v && v !== u && v.player !== u.player) if (isUnit(v) && !out.includes(v)) out.push(v);
   }
   return out;
 }
@@ -6675,11 +6691,11 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
         return;
       }
       const dashDmg = s.damage + attackerBonus(a); // 剑圣伤害 + 猛攻令/孤胆
-      const fr = computeDashPath(a, r, c, opt.dir[0], opt.dir[1], 3); // 按实际路径重新判定
+      const fr = computeDash(a, r, c, opt.dir[0], opt.dir[1]); // 按实际路径重新判定
       if (window.BFX) window.BFX.cast({ type: "dash", heroId: a.heroId, caster: { r, c }, from: { r, c }, target: fr.hits.at(-1) || fr.dest, to: fr.dest || { r, c } });
       let hitCount = 0;
       for (const h of fr.hits) {
-        const t = board[h.r][h.c];
+        const t = unitAt(h.r, h.c);
         if (t && !t.sword && t.player !== a.player) {
           applyDamage(t, dashDmg, "skill", a); // 阿修罗·剑圣的伤害（技能，不吃夹击加成）
           hitCount++;
@@ -6981,9 +6997,12 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
           const line = tbLineCells({ r: tr, c: tc }, blade);
           if (line) {
             addLog("⚡ 雷刀与鹰佐形成直线，雷击路径：" + line.map((p) => "(" + (p.r + 1) + "," + (p.c + 1) + ")").join(" → ") + "。");
+            const struck = new Set();
             for (const p of line) {
               if (p.r === tr && p.c === tc) continue;
-              const cell = board[p.r][p.c];
+              const cell = unitAt(p.r,p.c) || board[p.r][p.c];
+              if (struck.has(cell)) continue;
+              struck.add(cell);
               if (isPillar(cell)) { addLog("🧱 路径被石柱阻挡，雷击在石柱前停止。"); break; }
               if (!isUnit(cell) || cell.player === a.player) continue;
               const ldmg = (s.line || 1) + attackerBonus(a);
@@ -7048,8 +7067,14 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
       for (const p of plans) {
         if (!p.to) continue;
         if (!findPos(p.v)) continue;
-        board[p.to.r][p.to.c] = p.v;
-        board[p.from.r][p.from.c] = null;
+        if (board[p.to.r][p.to.c]) continue;
+        if (isTitan(p.v)) {
+          if (!canTitanFit(p.v, p.to.r, p.to.c, false)) continue;
+          placeTitanFootprint(p.v, p.to.r, p.to.c);
+        } else {
+          board[p.to.r][p.to.c] = p.v;
+          board[p.from.r][p.from.c] = null;
+        }
         addLog("🌀 逆转乾坤·牵引：" + label(p.v) + " 被拉近到 (" + (p.to.r + 1) + "," + (p.to.c + 1) + ")。");
         if (window.BFX) {
           try { window.BFX.grab({ from: p.from, to: p.to, color: "#fbbf24" }); } catch (e) { /* ignore */ }
@@ -7222,7 +7247,7 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
       addLog("🪶 " + label(a) + " 发动【鸦天狗】，前方九宫格爆发冲击。");
       if (window.BFX) window.BFX.cast({ type: "susano_crow", heroId: a.heroId, caster: { r, c }, center: { r: tr, c: tc }, dir: [dr, dc] });
       let hit = 0;
-      const victims = area.map(([rr, cc]) => unitAt(rr, cc)).filter((v) => v && v !== a && v.player !== a.player);
+      const victims = areaUnits(area).filter((v) => v && v !== a && v.player !== a.player);
       victims.sort((x, y) => { const px = findPos(x), py = findPos(y); return (px.r - py.r) || (px.c - py.c); });
       for (const v of victims) {
         if (!findPos(v)) continue;
@@ -7470,7 +7495,7 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
         if (window.BFX) window.BFX.cast({ type: "shuidiao", heroId: a.heroId, caster: { r, c }, from: { r, c }, to: fr.dest || { r, c }, stage: 1 });
         let grabbed = null;
         for (const h of fr.hits) {
-          const t = board[h.r][h.c];
+          const t = unitAt(h.r, h.c);
           if (t && !t.sword && t.player !== a.player) { grabbed = t; break; }
         }
         if (fr.dest) { board[fr.dest.r][fr.dest.c] = a; board[r][c] = null; }
@@ -7496,7 +7521,7 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
         if (window.BFX) window.BFX.cast({ type: "shuidiao", heroId: a.heroId, caster: { r: rp.r, c: rp.c }, from: { r: rp.r, c: rp.c }, to: fr.dest || { r: rp.r, c: rp.c }, stage: 0 });
         let hit1 = 0;
         for (const h of fr.hits) {
-          const t = board[h.r][h.c];
+          const t = unitAt(h.r, h.c);
           if (t && !t.sword && t.player !== a.player) { applyDamage(t, s.damage + attackerBonus(a), "skill", a); hit1++; }
         }
         const dist1 = fr.dest ? Math.abs(fr.dest.r - rp.r) + Math.abs(fr.dest.c - rp.c) : 0;
@@ -7524,12 +7549,7 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
         window.BFX.cast({ type: "dragonbreath", heroId: a.heroId, caster: { r, c }, cells: _cells, dir: brDir });
       }
       let bhit = 0;
-      const seen = new Set();
-      for (const [rr, cc] of dragonBreathArea(a, r, c, brDir[0], brDir[1])) {
-        const key = rr + "_" + cc;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const t = unitAt(rr, cc);
+      for (const t of areaUnits(dragonBreathArea(a, r, c, brDir[0], brDir[1]))) {
         if (t && !t.sword && t.player !== a.player) { applyDamage(t, s.damage + attackerBonus(a), "skill", a); bhit++; }
       }
       addLog("🐉 " + label(a) + " 释放【" + s.name + "】，向" + dirName(brDir) + "喷吐 3×2 区域，命中 " + bhit + " 名敌人。");
@@ -7547,7 +7567,7 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
         return;
       }
       const tt = unitAt(tr, tc);
-      if (tt && (tt.sword || tt.player === a.player)) {
+      if ((board[tr][tc] && !tt) || (tt && (tt.sword || tt.player === a.player))) {
         addLog("目标格不可选（有友军或剑刃）。");
         clearSelection();
         render();
@@ -7637,7 +7657,7 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
       const hitUnits = [];
       if (window.BFX) window.BFX.cast({ type: "chase", heroId: a.heroId, caster: { r, c }, path: opt.path || [], stage: 0 });
       for (const h of opt.hits) {
-        const t = board[h.r][h.c];
+        const t = unitAt(h.r, h.c);
         if (!t || t.sword || t.player === a.player) continue;
         t.chaseMark = a.uid; // 先附加追猎标记（真实状态）
         hitUnits.push(t);
@@ -7669,7 +7689,7 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
         for (let dc = -1; dc <= 1; dc++) {
           if (dr === 0 && dc === 0) continue;
           const t = unitAt(r + dr, c + dc);
-          if (t && !t.sword && t.player !== a.player) victims.push(t);
+          if (isUnit(t) && t.player !== a.player && !victims.includes(t)) victims.push(t);
         }
       }
       let totalDealt = 0;
@@ -7754,8 +7774,12 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
       }
       const from = findPos(tgt);
       if (window.BFX) window.BFX.cast({ type: "exile", heroId: a.heroId, caster: { r, c }, target: { r: from.r, c: from.c }, from: { r: from.r, c: from.c }, to: { r: cn.corner.r, c: cn.corner.c } });
-      board[cn.corner.r][cn.corner.c] = tgt;
-      board[from.r][from.c] = null;
+      if (isTitan(tgt)) {
+        placeTitanFootprint(tgt, Math.min(cn.corner.r,SIZE-2), Math.min(cn.corner.c,SIZE-2));
+      } else {
+        board[cn.corner.r][cn.corner.c] = tgt;
+        board[from.r][from.c] = null;
+      }
       skillSub = null;
       addLog("👑 " + label(a) + " 释放【" + s.name + "】，将 " + label(tgt) + " 放逐到墙角 (" + (cn.corner.r + 1) + "," + (cn.corner.c + 1) + ")。");
       fx.push({ r: cn.corner.r, c: cn.corner.c, text: "放逐", kind: "skill" });
@@ -8532,7 +8556,7 @@ function handleBattle(r, c) {
     return;
   }
   if (selected && isTarget(attackTargets, r, c)) {
-    normalAttack(board[selected.r][selected.c], clicked);
+    normalAttack(board[selected.r][selected.c], clicked, {r,c});
     return;
   }
 
@@ -8582,7 +8606,7 @@ function handleBattle(r, c) {
       return;
     }
     if (isTarget(attackTargets, r, c)) {
-      normalAttack(board[selected.r][selected.c], clicked);
+      normalAttack(board[selected.r][selected.c], clicked, {r,c});
       return;
     }
   }
@@ -8881,7 +8905,7 @@ function buildBlackFlameObj(bf) {
 function buildHammerObj(h) {
   const el = document.createElement("span");
   el.className = "hammer-obj";
-  el.title = "战争之锤：独立实体，占据该格，阻挡移动/位移/击退；只有山丘之王移动到此格才能捡起";
+  el.title = "战争之锤：独立实体，占据该格，阻挡移动/位移/击退，贯穿型突进可穿过但不能停留；只有山丘之王移动到此格才能捡起";
   el.innerHTML = '<i class="hammer-head">🔨</i><i class="hammer-glow"></i>';
   return el;
 }
@@ -9155,7 +9179,7 @@ function render() {
         for (let k = 1; k <= 3; k++) {
           const rr = selected.r + dr * k;
           const cc = selected.c + dc * k;
-          if (!inBounds(rr, cc)) break;
+          if (!inBounds(rr, cc) || isPillar(board[rr][cc])) break;
           dashPaths.add(rr + "_" + cc);
           if (o.dest && rr === o.dest.r && cc === o.dest.c) break;
         }
@@ -9272,6 +9296,11 @@ function render() {
         cell.appendChild(buildHammerObj(u));
       } else if (isTitanPart(u)) {
         cell.classList.add("titan-part-cell");
+        // Keep legal contact cells visible above the 2x2 portrait.
+        if (isAtk || isSkill || isMove) {
+          cell.style.zIndex = "7";
+          cell.style.background = "transparent";
+        }
       } else if (isSword(u)) {
         cell.classList.add("sword-cell");
         cell.appendChild(buildSwordObj());
@@ -9453,7 +9482,9 @@ function render() {
           const d = info.get(atkU.uid);
           const prev = document.createElement("span");
           prev.className = "atk-preview";
-          if (d && d.flanked) {
+          if (isTitan(atkU)) {
+            prev.textContent = "减伤50%";
+          } else if (d && d.flanked) {
             prev.classList.add("flank");
             prev.textContent = "夹击×" + d.count + " -" + (BASE_ATTACK + d.bonus);
           } else if (d && d.base && d.protected) {
@@ -11666,7 +11697,7 @@ function aiApplyAction(act) {
     if (skNow && skNow.type === "wolfshift") { activateSkill(act.skillIdx || 0); return; }
   }
   if (act.type === "attack") {
-    normalAttack(board[pos.r][pos.c], unitAt(act.target.r, act.target.c));
+    normalAttack(board[pos.r][pos.c], unitAt(act.target.r, act.target.c), act.target);
   } else if (act.type === "move") {
     moveHero(act.target.r, act.target.c);
   } else if (act.type === "element") {
@@ -12685,7 +12716,7 @@ window.GameAPI = {
   getTimeAnchors() { return JSON.parse(JSON.stringify(timeAnchors)); },
   getHolyDomains() { return JSON.parse(JSON.stringify(holyDomains)); },
   findPos,
-  unitAt,
+  unitAt, titanCells,
   isTitan,
   titanCellsForAnchor,
   titanAttackPairs,
