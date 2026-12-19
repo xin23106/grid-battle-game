@@ -2431,7 +2431,8 @@ function wxtTargetsS(s, u, r, c, dr, dc, stage, player) {
   }
   return out;
 }
-function computeDash(s, u, r, c, dr, dc, maxSteps) {  const steps = maxSteps || 3;
+function computeDash(s, u, r, c, dr, dc, maxSteps, passHammer = false) {
+  const steps = maxSteps || 3;
   const hits = []; const seen = new Set(); let dest = null;
   for (let k = 1; k <= steps; k++) {
     const rr = r + dr * k, cc = c + dc * k;
@@ -2439,7 +2440,11 @@ function computeDash(s, u, r, c, dr, dc, maxSteps) {  const steps = maxSteps || 
     const cell = s.board[rr][cc];
     if (!cell) { dest = { r: rr, c: cc }; continue; }
     if (cell.sword) { dest = { r: rr, c: cc }; continue; }
-    if (cell.pillar || cell.hammer) break; // 石柱 / 战争之锤阻挡突进
+    if (cell.pillar) break;
+    if (cell.hammer) {
+      if (passHammer) continue;
+      break;
+    }
     const hitTarget = isTitanPart(cell) ? unitAtS(s, rr, cc) : cell;
     if (!hitTarget) continue;
     if (hitTarget.player === u.player) continue; // 统一突进：友军可穿过，不挡不伤
@@ -3745,19 +3750,24 @@ function applyAction(state, player, action) {
       s.board[from.r][from.c] = null;
       slog(s, "🌌 " + uname(s, u) + " 发动【破空】，穿梭到 (" + (r + 1) + "," + (c + 1) + ")");
     } else if (sk.type === "dash") {
-      const opt = DIRS.map(([dr, dc]) => computeDash(s, u, from.r, from.c, dr, dc))
-                      .find((o) => o.dest && o.dest.r === r && o.dest.c === c);
+      const opt = DIRS.map(([dr, dc]) => computeDash(s, u, from.r, from.c, dr, dc, 3, true))
+                      .find((o) => {
+                        const target = o.dest || o.hits[0];
+                        return target && target.r === r && target.c === c;
+                      });
       if (!opt) return err("突进方向不合法");
       for (const h of opt.hits) {
         const e = s.board[h.r][h.c];
         if (isUnit(e) && e.player !== player) applyDamage(s, e, sk.damage + av, u);
       }
-      const d = Math.abs(opt.dest.r - from.r) + Math.abs(opt.dest.c - from.c);
-      for (let k = 1; k <= d; k++) {
-        const rr = from.r + opt.dir[0] * k, cc = from.c + opt.dir[1] * k;
-        if (isSword(s.board[rr][cc])) { u.swords = (u.swords || 0) + 1; s.board[rr][cc] = null; }
+      if (opt.dest) {
+        const d = Math.abs(opt.dest.r - from.r) + Math.abs(opt.dest.c - from.c);
+        for (let k = 1; k <= d; k++) {
+          const rr = from.r + opt.dir[0] * k, cc = from.c + opt.dir[1] * k;
+          if (isSword(s.board[rr][cc])) { u.swords = (u.swords || 0) + 1; s.board[rr][cc] = null; }
+        }
+        s.board[opt.dest.r][opt.dest.c] = u; s.board[from.r][from.c] = null;
       }
-      s.board[opt.dest.r][opt.dest.c] = u; s.board[from.r][from.c] = null;
     } else if (sk.type === "duanlang") {
       const stay = r === from.r && c === from.c;
       if (!inB(r, c)) return err("断浪落点不合法");
