@@ -10252,6 +10252,7 @@ function updateModeBadge() {
       : gameMode === "tutorial" ? "📘 新手教程" : "本地双人";
 }
 function startLocal() {
+  window.NET?.leaveCloud?.();
   gameMode = "local";
   hideMenu();
   updateModeBadge();
@@ -10262,6 +10263,7 @@ function startAI() {
   const sideEl = document.querySelector('input[name="ai-side"]:checked');
   aiDifficulty = (diffEl && diffEl.value) || "normal";
   const side = parseInt((sideEl && sideEl.value) || "1", 10);
+  window.NET?.leaveCloud?.();
   gameMode = "ai";
   aiPlayer = side === 1 ? 2 : 1;
   hideMenu();
@@ -10283,9 +10285,9 @@ function syncServerInput() {
   if (!window.NET) return;
   let saved = "";
   try { saved = localStorage.getItem("herochess.net.url") || ""; } catch (e) {}
-  if (serverInputEl) serverInputEl.value = saved;
+  if (serverInputEl) serverInputEl.value = window.NET.cloud ? "" : saved;
   if (serverHintEl) {
-    serverHintEl.textContent = "当前：" + window.NET.serverUrl + (window.NET.connected ? "（已连接）" : "（未连接）");
+    serverHintEl.textContent = "当前：" + window.NET.serverUrl + (window.NET.connected ? "（已连接）" : window.NET.cloud ? "（开房时连接）" : "（未连接）");
   }
 }
 /* 可作为分享主机的候选地址：本页主机（非 localhost 时最可靠）+ 服务器探测到的局域网地址 */
@@ -10311,6 +10313,7 @@ function pickShareHost() {
 function buildShareLink(code) {
   const params = new URLSearchParams();
   params.set("room", code);
+  if (window.NET?.cloud) return location.origin + location.pathname + "?" + params.toString();
   const host = pickShareHost();
   const wsProto = location.protocol === "https:" ? "wss://" : "ws://";
   let saved = "";
@@ -10332,6 +10335,14 @@ function updateShareLink() {
   if (!shareRowEl) return;
   const show = !!window.NET && !!window.NET.code && window.NET.myPlayer === 1;
   shareRowEl.classList.toggle("hidden", !show);
+  document.getElementById("invite-live").classList.toggle("hidden", !show || !window.NET.cloud);
+  if (window.NET?.cloud) {
+    for (const el of [shareHostRowEl, phoneRowEl, shareHintEl]) el?.classList.add("hidden");
+    if (show) shareInputEl.value = buildShareLink(window.NET.code);
+    phoneHintEl.classList.toggle("hidden", !show);
+    phoneHintEl.textContent = "好友可用手机或电脑直接打开邀请链接，无需连接同一 Wi-Fi。";
+    return;
+  }
   if (!show) {
     if (phoneRowEl) phoneRowEl.classList.add("hidden");
     if (phoneHintEl) phoneHintEl.classList.add("hidden");
@@ -10395,7 +10406,7 @@ function handleUrlParams() {
   const server = params.get("server") || "";
   const wsProto = location.protocol === "https:" ? "wss://" : "ws://";
   // 服务器地址：优先用链接里带的；没带就用「打开本页的主机名」推导（好友从主机地址打开本页 → 必然可达）
-  const want = server || (wsProto + location.hostname + ":3000");
+  const want = server || window.NET?.defaultUrl() || (wsProto + location.hostname + ":3000");
   if (room || server) {
     if (window.NET && want && want !== window.NET.serverUrl) window.NET.setUrl(want);
     else if (window.NET) window.NET.connect();
@@ -10404,12 +10415,18 @@ function handleUrlParams() {
     // Opened from the one-click tunnel shortcut: show the online panel and
     // connect immediately instead of leaving the player on the main menu.
     showMenu("online");
-    if (onlineStatus) onlineStatus.innerHTML = "正在连接服务器 <code>" + want + "</code> …";
+    if (onlineStatus) onlineStatus.textContent = "正在连接服务器 " + want + " …";
   }
   if (room) {
+    if(window.NET?.cloud){
+      showMenu("online");
+      onlineStatus.textContent="正在加入房间 "+room+" …";
+      window.NET.joinRoom(room);
+      return;
+    }
     autoJoinRoom = room;
     showMenu("online");
-    if (onlineStatus) onlineStatus.innerHTML = "正在连接服务器 <code>" + want + "</code> 并加入房间 " + room + " …";
+    if (onlineStatus) onlineStatus.textContent = "正在连接服务器 " + want + " 并加入房间 " + room + " …";
     const started = Date.now();
     const iv = setInterval(() => {
       if (window.NET && window.NET.connected) {
@@ -10420,10 +10437,7 @@ function handleUrlParams() {
       } else if (Date.now() - started > 8000) {
         clearInterval(iv);
         if (onlineStatus) {
-          onlineStatus.innerHTML = "❌ 连不上服务器 <code>" + want + "</code>。<br>请检查：" +
-            "① 你和主机在<b>同一个网络</b>（同一局域网，或都已加入同一个 Radmin / 内网穿透）；" +
-            "② 主机已放行 <b>8765</b> 与 <b>3000</b> 端口（Windows 防火墙弹窗要选“允许”）；" +
-            "③ 若都不行，让主机把「在线真人对战」里显示的服务器地址（<code>ws://…:3000</code>）直接发给你，粘到上方「服务器」框后点“连接”。";
+          onlineStatus.textContent = "无法连接到 " + want + "，请检查网络或清空自定义地址后重试。";
         }
       }
     }, 200);
@@ -12261,6 +12275,7 @@ function applyRemoteState(state) {
 window.onNetState = applyRemoteState;
 /* 新房间 / 断线重连：清空本地日志并重置去重游标；随后 onNetState 会按服务端权威 log 重建（不重复刷屏） */
 window.onNetJoined = () => {
+  if(window.NET?.cloud)hideMenu();
   logs = [];
   onlineLogSeq = 0;
   bfxPrevSnap = null;      // 重连/新房间：不重播历史动画
@@ -12289,11 +12304,11 @@ window.onNetStatus = (NET) => {
     connBadge.textContent = "房间 " + NET.code + " · 你是玩家" + NET.myPlayer + " · " + (NET.connected ? "已连接" : "断开") + " · " + (NET.players || 1) + "/2";
     connBadge.className = "conn-badge " + (NET.connected ? "ok" : "bad");
   } else {
-    connBadge.textContent = NET.connected ? "已连接服务器" : "未连接服务器";
+    connBadge.textContent = NET.cloud ? "云端联机" : NET.connected ? "已连接服务器" : "未连接服务器";
     connBadge.className = "conn-badge " + (NET.connected ? "ok" : "bad");
   }
   if (onlineStatus && !NET.code) {
-    onlineStatus.textContent = NET.connected ? "已连接服务器，可创建或加入房间" : "正在连接服务器…";
+    onlineStatus.textContent = NET.cloud ? "创建房间后，把房间号或邀请链接发给好友。" : NET.connected ? "已连接服务器，可创建或加入房间" : "正在连接服务器…";
   }
   const rd = NET.ready || { 1: false, 2: false };
   readyP1.textContent = "玩家1 " + (rd[1] ? "已准备" : "未准备");
@@ -12308,6 +12323,7 @@ window.onNetStatus = (NET) => {
 };
 window.onNetError = (m) => {
   if (onlineStatus) onlineStatus.textContent = "服务器：" + m;
+  if (window.NET?.cloud && menuEl.classList.contains("hidden")) { addLog("联机：" + m); render(); }
 };
 window.onNetNotice = (m) => {
   // 中立提示（例如“对手使用了一张锦囊”），不泄露具体名称
@@ -12565,7 +12581,10 @@ syncSfxUI();
 
 /* 在线联机入口（需要先启动 server/ 下的 Node 服务器） */
 document.getElementById("create-room").addEventListener("click", () => {
-  if (window.NET && window.NET.available) {
+  if (window.NET?.cloud) {
+    onlineStatus.textContent="正在连接云端房间…";
+    window.NET.createRoom();
+  } else if (window.NET && window.NET.available) {
     hideMenu();
     window.NET.createRoom();
   } else {
@@ -12575,7 +12594,10 @@ document.getElementById("create-room").addEventListener("click", () => {
 document.getElementById("join-room").addEventListener("click", () => {
   const code = (document.getElementById("room-input").value || "").trim().toUpperCase();
   if (!code) return;
-  if (window.NET && window.NET.available) {
+  if (window.NET?.cloud) {
+    onlineStatus.textContent="正在加入房间…";
+    window.NET.joinRoom(code);
+  } else if (window.NET && window.NET.available) {
     hideMenu();
     window.NET.joinRoom(code);
   } else {
@@ -12588,8 +12610,17 @@ document.getElementById("ready-btn").addEventListener("click", () => {
 serverConnectEl.addEventListener("click", () => {
   if (!window.NET) return;
   window.NET.setUrl(serverInputEl ? serverInputEl.value : "");
-  if (onlineStatus) onlineStatus.textContent = "正在连接 " + window.NET.serverUrl + " ...";
+  if (onlineStatus) onlineStatus.textContent = window.NET.cloud ? "已恢复云端联机，请创建或加入房间。" : "正在连接 " + window.NET.serverUrl + " ...";
   setTimeout(syncServerInput, 600);
+});
+document.getElementById("invite-live").addEventListener("click", async e => {
+  const btn=e.currentTarget;
+  const link=buildShareLink(window.NET.code);
+  try {
+    await navigator.clipboard.writeText(link);
+    btn.textContent="邀请已复制";
+    setTimeout(()=>btn.textContent="复制邀请",1800);
+  } catch { window.prompt("复制房间邀请链接",link); }
 });
 document.getElementById("share-copy").addEventListener("click", () => {
   const val = shareInputEl ? shareInputEl.value : "";

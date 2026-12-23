@@ -71,6 +71,7 @@
             <div class="team-health" data-side="2"><span class="team-name">红方</span><div class="team-track"><div class="team-fill"></div></div><span class="team-hp">—</span><span class="team-shield"></span></div>
           </div>
           <div id="ready-row" class="ready-row hidden">
+            <button type="button" class="menu-mini hidden" id="invite-live">复制邀请</button>
             <span id="ready-p1" class="ready-tag">玩家1 未准备</span>
             <span id="ready-p2" class="ready-tag">玩家2 未准备</span>
           </div>
@@ -175,7 +176,7 @@
           </div>
           <button class="menu-btn" data-mode="local">👥　本地双人对战</button>
           <button class="menu-btn" id="menu-ai-open">🤖　AI 人机对战</button>
-          <button class="menu-btn" id="menu-online-open">🌐　在线真人对战 <span class="tag-warn">开发中</span></button>
+          <button class="menu-btn" id="menu-online-open">🌐　在线真人对战 <span class="tag-warn">云端</span></button>
           <button class="menu-btn" id="menu-codex-open">📖　英雄 · 锦囊 · 机制图鉴</button>
           <button class="menu-btn" id="menu-settings-open">⚙️　游戏设置</button>
         </div>
@@ -196,8 +197,7 @@
 
         <div id="menu-online" class="menu-section hidden">
           <div class="menu-note" id="online-status">
-            在线真人对战需要 Node.js 服务器。请先双击 <b>启动游戏.bat</b>（或进入 <b>server</b> 目录运行 <code>node server.js</code>），
-            再在此连接。当前：未连接。
+            创建房间后，把房间号或邀请链接发给好友。无需启动电脑服务器。
           </div>
           <div class="menu-row">
             <span class="menu-label">服务器</span>
@@ -206,7 +206,7 @@
           </div>
           <div class="menu-row"><span class="muted" id="server-hint"></span></div>
           <div class="menu-row">
-            <input id="room-input" class="menu-input" maxlength="8" placeholder="输入房间号" />
+            <input id="room-input" class="menu-input" maxlength="8" placeholder="输入 8 位房间号" />
             <button id="join-room" class="menu-mini">加入房间</button>
           </div>
           <button id="create-room" class="menu-primary">创建房间</button>
@@ -335,8 +335,8 @@
   <script src="battlefx.js?v=46"></script>
   <script src="relics.js?v=1"></script>
   <script src="board-scenes.js?v=3"></script>
-  <script src="net.js?v=32"></script>
-  <script src="game.js?v=135"></script>
+  <script src="net.js?v=33"></script>
+  <script src="game.js?v=136"></script>
   <script src="scene-rules.js?v=3"></script>
   <script src="codex.js?v=30"></script>
   <script src="tutorial.js?v=3"></script>
