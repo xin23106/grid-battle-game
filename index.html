@@ -205,7 +205,7 @@
           <button id="create-room" class="duel-action"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>创建房间</button>
           <label for="room-input" class="duel-divider">已有房间号</label>
           <div class="join-line">
-            <input id="room-input" maxlength="12" autocapitalize="characters" autocomplete="off" spellcheck="false" enterkeyhint="go" placeholder="输入 8 位房间号" />
+            <input id="room-input" maxlength="1024" autocapitalize="characters" autocomplete="off" spellcheck="false" enterkeyhint="go" placeholder="输入 8 位房间号" />
             <button id="join-room" class="duel-action">加入房间<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></button>
           </div>
           <div id="room-error" role="alert" hidden></div>
@@ -330,6 +330,29 @@
   <!-- 背景音乐：优先播放本目录的 bgm.mp3；若无则播放 bgm.js 的原创合成音乐 -->
   <audio id="bgm" src="bgm.mp3" loop preload="none"></audio>
 
+  <script>
+  // 先显示邀请，避免在英雄资源加载期间停留在主菜单。
+  window.readRoomInvite = function (url) {
+    for (const part of [url.search, url.hash.slice(1)]) {
+      for (const [key, value] of new URLSearchParams(part)) {
+        if (key.toLowerCase() === "room") return value.toUpperCase().replace(/[\s-]/g, "");
+      }
+    }
+    return null;
+  };
+  (() => {
+    const code = window.readRoomInvite(location);
+    if (code === null) return;
+    const el = id => document.getElementById(id);
+    el("menu-home").classList.add("hidden");
+    el("menu-online").classList.remove("hidden");
+    el("room-input").value = code.slice(0, 12);
+    el("online-status").textContent = "已收到对战邀请，正在加载游戏…";
+    window.roomBootTimer = setTimeout(() => {
+      el("online-status").textContent = "加载较慢，请刷新或在系统浏览器打开完整邀请链接。";
+    }, 15000);
+  })();
+  </script>
   <script src="heroes.js?v=56"></script>
   <script src="herovisuals.js?v=34"></script>
   <script src="hero-art-data.js?v=1"></script>
@@ -342,7 +365,7 @@
   <script src="relics.js?v=1"></script>
   <script src="board-scenes.js?v=3"></script>
   <script src="net.js?v=34"></script>
-  <script src="game.js?v=137"></script>
+  <script src="game.js?v=138"></script>
   <script src="scene-rules.js?v=3"></script>
   <script src="codex.js?v=30"></script>
   <script src="tutorial.js?v=3"></script>

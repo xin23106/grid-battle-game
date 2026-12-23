@@ -10408,7 +10408,17 @@ function updateShareLink() {
 function handleUrlParams() {
   let params;
   try { params = new URLSearchParams(location.search); } catch (e) { return; }
-  const room = (params.get("room") || "").toUpperCase();
+  const room = window.readRoomInvite ? window.readRoomInvite(location) : params.get("room")?.toUpperCase();
+  if (room != null && !params.get("server") && window.NET?.cloud) {
+    showMenu("online");
+    roomInput.value = room;
+    if (!/^[A-Z2-9]{8}$/.test(room)) {
+      roomError("邀请链接中的房间号不完整，请输入 8 位房间号。");
+      return;
+    }
+    document.getElementById("join-room").click();
+    return;
+  }
   const server = params.get("server") || "";
   const wsProto = location.protocol === "https:" ? "wss://" : "ws://";
   // 服务器地址：优先用链接里带的；没带就用「打开本页的主机名」推导（好友从主机地址打开本页 → 必然可达）
@@ -12329,7 +12339,10 @@ window.onNetStatus = (NET) => {
   updateShareLink();
 };
 window.onNetError = (m) => {
-  if (window.NET?.cloud) roomError(m);
+  if (window.NET?.cloud) {
+    if (!window.NET.code && roomInput.value) onlineStatus.textContent="未能加入房间，请确认房间号后重试。";
+    roomError(m);
+  }
   else if (onlineStatus) onlineStatus.textContent = "服务器：" + m;
   if (window.NET?.cloud && menuEl.classList.contains("hidden")) { addLog("联机：" + m); render(); }
 };
@@ -12595,7 +12608,14 @@ function roomError(message){
   el.hidden=!message;
 }
 roomInput.addEventListener("input",()=>{
-  if(window.NET?.cloud)roomInput.value=roomInput.value.toUpperCase().replace(/[\s-]/g,"").slice(0,8);
+  if(window.NET?.cloud){
+    let value=roomInput.value.trim();
+    if (/^https?:/i.test(value)) {
+      try { value=window.readRoomInvite(new URL(value)) || ""; } catch { value=""; }
+      if (!value) {roomInput.value="";roomError("链接中没有房间号，请复制完整邀请链接。");return;}
+    }
+    roomInput.value=value.toUpperCase().replace(/[\s-]/g,"");
+  }
   roomError("");
 });
 roomInput.addEventListener("keydown",e=>{
@@ -12619,7 +12639,7 @@ document.getElementById("join-room").addEventListener("click", () => {
     if(!/^[A-Z2-9]{8}$/.test(code)){roomError("请输入 8 位房间号，由字母和数字 2–9 组成。");roomInput.focus();return;}
     roomError("");
     window.NET.joinRoom(code);
-    onlineStatus.textContent="正在加入房间…";
+    onlineStatus.textContent="正在加入房间 "+code+" …";
   } else if (window.NET && window.NET.available) {
     hideMenu();
     window.NET.joinRoom(code);
@@ -12668,6 +12688,7 @@ document.getElementById("share-copy").addEventListener("click", () => {
 init();
 showMenu();
 handleUrlParams();
+clearTimeout(window.roomBootTimer);
 
 /* 图鉴使用的只读战斗快照：只返回当前可见的英雄单位，不包含隐身敌人、镜像分身等隐藏信息。 */
 function buildCodexBattleData() {
