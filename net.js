@@ -40,7 +40,8 @@
     SERVER_URL = "";
     try { localStorage.removeItem(KEY); } catch {}
   }
-  if (!SERVER_URL) SERVER_URL = defaultUrl();
+  // 每次从公网主页进入优先使用固定云服，旧隧道地址不会影响房间号。
+  if (!SERVER_URL || defaultUrl() === CLOUD_SERVER) SERVER_URL = defaultUrl();
   // Cloud rooms get their own WebSocket. Never put the seat token in a URL.
   const cloud = () => SERVER_URL === CLOUD_SERVER;
   const sessionKey = code => "grid.seat." + SERVER_URL + "/" + code;

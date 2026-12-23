@@ -10236,6 +10236,10 @@ function showMenu(panel) {
   menuAi.classList.toggle("hidden", panel !== "ai");
   menuOnline.classList.toggle("hidden", panel !== "online");
   menuSettings.classList.toggle("hidden", panel !== "settings");
+  if(panel==="online"){
+    document.getElementById("room-error").hidden=true;
+    if(window.NET?.cloud) onlineStatus.textContent=window.NET.code ? "当前房间 "+window.NET.code+" · "+window.NET.players+"/2" : "分享 8 位房间号即可对战，无需同一 Wi-Fi。";
+  }
   syncSettingsUI();
   syncServerInput();
 }
@@ -10335,7 +10339,9 @@ function updateShareLink() {
   if (!shareRowEl) return;
   const show = !!window.NET && !!window.NET.code && window.NET.myPlayer === 1;
   shareRowEl.classList.toggle("hidden", !show);
-  document.getElementById("invite-live").classList.toggle("hidden", !show || !window.NET.cloud);
+  document.getElementById("room-tools").classList.toggle("hidden", !window.NET?.code || !window.NET.cloud);
+  document.getElementById("copy-code").textContent = window.NET?.code ? "复制房间号 " + window.NET.code : "复制房间号";
+  document.getElementById("invite-live").classList.toggle("hidden", !show);
   if (window.NET?.cloud) {
     for (const el of [shareHostRowEl, phoneRowEl, shareHintEl]) el?.classList.add("hidden");
     if (show) shareInputEl.value = buildShareLink(window.NET.code);
@@ -12308,7 +12314,7 @@ window.onNetStatus = (NET) => {
     connBadge.className = "conn-badge " + (NET.connected ? "ok" : "bad");
   }
   if (onlineStatus && !NET.code) {
-    onlineStatus.textContent = NET.cloud ? "创建房间后，把房间号或邀请链接发给好友。" : NET.connected ? "已连接服务器，可创建或加入房间" : "正在连接服务器…";
+    onlineStatus.textContent = NET.cloud ? "分享 8 位房间号即可对战，无需同一 Wi-Fi。" : NET.connected ? "已连接服务器，可创建或加入房间" : "正在连接服务器…";
   }
   const rd = NET.ready || { 1: false, 2: false };
   readyP1.textContent = "玩家1 " + (rd[1] ? "已准备" : "未准备");
@@ -12316,13 +12322,15 @@ window.onNetStatus = (NET) => {
   readyP1.classList.toggle("ok", !!rd[1]);
   readyP2.classList.toggle("ok", !!rd[2]);
   readyRow.classList.toggle("hidden", !NET.code);
+  for(const tag of [readyP1,readyP2])tag.classList.toggle("hidden", !!NET.cloud);
   const rb = document.getElementById("ready-btn");
-  if (rb) rb.classList.toggle("hidden", !NET.code);
+  if (rb) rb.classList.toggle("hidden", !NET.code || (NET.cloud && phase!=="over"));
   syncServerInput();
   updateShareLink();
 };
 window.onNetError = (m) => {
-  if (onlineStatus) onlineStatus.textContent = "服务器：" + m;
+  if (window.NET?.cloud) roomError(m);
+  else if (onlineStatus) onlineStatus.textContent = "服务器：" + m;
   if (window.NET?.cloud && menuEl.classList.contains("hidden")) { addLog("联机：" + m); render(); }
 };
 window.onNetNotice = (m) => {
@@ -12579,11 +12587,25 @@ document.getElementById("set-sfx-test").addEventListener("click", () => {
 });
 syncSfxUI();
 
-/* 在线联机入口（需要先启动 server/ 下的 Node 服务器） */
+/* 公网房间及可选的自定义服务器 */
+const roomInput=document.getElementById("room-input");
+function roomError(message){
+  const el=document.getElementById("room-error");
+  el.textContent=message;
+  el.hidden=!message;
+}
+roomInput.addEventListener("input",()=>{
+  if(window.NET?.cloud)roomInput.value=roomInput.value.toUpperCase().replace(/[\s-]/g,"").slice(0,8);
+  roomError("");
+});
+roomInput.addEventListener("keydown",e=>{
+  if(e.key==="Enter"&&!e.isComposing){e.preventDefault();document.getElementById("join-room").click();}
+});
 document.getElementById("create-room").addEventListener("click", () => {
   if (window.NET?.cloud) {
-    onlineStatus.textContent="正在连接云端房间…";
+    roomError("");
     window.NET.createRoom();
+    onlineStatus.textContent="正在创建房间…";
   } else if (window.NET && window.NET.available) {
     hideMenu();
     window.NET.createRoom();
@@ -12593,10 +12615,11 @@ document.getElementById("create-room").addEventListener("click", () => {
 });
 document.getElementById("join-room").addEventListener("click", () => {
   const code = (document.getElementById("room-input").value || "").trim().toUpperCase();
-  if (!code) return;
   if (window.NET?.cloud) {
-    onlineStatus.textContent="正在加入房间…";
+    if(!/^[A-Z2-9]{8}$/.test(code)){roomError("请输入 8 位房间号，由字母和数字 2–9 组成。");roomInput.focus();return;}
+    roomError("");
     window.NET.joinRoom(code);
+    onlineStatus.textContent="正在加入房间…";
   } else if (window.NET && window.NET.available) {
     hideMenu();
     window.NET.joinRoom(code);
@@ -12613,15 +12636,22 @@ serverConnectEl.addEventListener("click", () => {
   if (onlineStatus) onlineStatus.textContent = window.NET.cloud ? "已恢复云端联机，请创建或加入房间。" : "正在连接 " + window.NET.serverUrl + " ...";
   setTimeout(syncServerInput, 600);
 });
-document.getElementById("invite-live").addEventListener("click", async e => {
-  const btn=e.currentTarget;
-  const link=buildShareLink(window.NET.code);
-  try {
-    await navigator.clipboard.writeText(link);
-    btn.textContent="邀请已复制";
-    setTimeout(()=>btn.textContent="复制邀请",1800);
-  } catch { window.prompt("复制房间邀请链接",link); }
-});
+for(const id of ["copy-code","invite-live"]){
+  const btn=document.getElementById(id);
+  let timer;
+  btn.addEventListener("click",async()=>{
+    const code=window.NET.code;
+    if(!code)return;
+    const isCode=id==="copy-code";
+    const value=isCode?code:buildShareLink(code);
+    try{
+      await navigator.clipboard.writeText(value);
+      btn.textContent=isCode?"已复制 "+code:"链接已复制";
+      clearTimeout(timer);
+      timer=setTimeout(()=>btn.textContent=isCode?"复制房间号 "+(window.NET.code||""):"复制链接",1500);
+    }catch{window.prompt(isCode?"复制房间号":"复制邀请链接",value);}
+  });
+}
 document.getElementById("share-copy").addEventListener("click", () => {
   const val = shareInputEl ? shareInputEl.value : "";
   if (!val) return;
