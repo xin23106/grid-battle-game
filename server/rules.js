@@ -505,7 +505,7 @@ function isDisabled(u) {
   return isGrabbed(u) || isStunned(u) || isTimeStopped(u) || isWaterGuardedS(u);
 }
 /* 定身：不能移动 / 主动位移，但仍可普通攻击与非位移技能 */
-const SELF_MOVE_SKILLS = ["dash", "blink", "ziwei", "tianwei", "shuidiao", "duanlang", "thunder", "mistdash", "stealth", "thunderblade", "susano_dash", "push", "crosstep", "dragoncharge"];
+const SELF_MOVE_SKILLS = ["dash", "blink", "ziwei", "tianwei", "shuidiao", "duanlang", "thunder", "mistdash", "stealth", "thunderblade", "susano_dash", "push", "crosstep", "voidstep", "dragoncharge"];
 function isSelfMoveSkillS(u, sk) {
   if (!sk) return false;
   if (SELF_MOVE_SKILLS.indexOf(sk.type) >= 0) return true;
@@ -3742,6 +3742,8 @@ function applyAction(state, player, action) {
       const rp = action.reposition || {};
       const lr = rp.r, lc = rp.c;
       const stay = lr === from.r && lc === from.c;
+      if (!Number.isInteger(lr) || !Number.isInteger(lc)) return err("裂空斩：请选择落点");
+      if (isRooted(u) && !stay) return err("定身时只能原地释放裂空斩");
       if (!inB(lr, lc) || (!stay && s.board[lr][lc]) || Math.abs(lr - from.r) > 1 || Math.abs(lc - from.c) > 1 || (stay && s.board[lr][lc] !== u)) {
         return err("裂空斩：请选择锚点九宫格内的合法落点（可原地劈）");
       }
