@@ -1679,7 +1679,7 @@ function isDisabled(u) {
   return isGrabbed(u) || isStunned(u) || isTimeStopped(u) || isWaterGuarded(u);
 }
 /* 定身：不能移动 / 主动位移，但仍可普通攻击与非位移技能 */
-const SELF_MOVE_SKILLS = ["dash", "blink", "ziwei", "tianwei", "shuidiao", "duanlang", "thunder", "mistdash", "stealth", "thunderblade", "susano_dash", "push", "crosstep", "riftslash", "voidstep", "dragoncharge"];
+const SELF_MOVE_SKILLS = ["dash", "blink", "ziwei", "tianwei", "shuidiao", "duanlang", "thunder", "mistdash", "stealth", "thunderblade", "susano_dash", "push", "crosstep", "voidstep", "dragoncharge"];
 function isSelfMoveSkill(u, s) {
   if (!s) return false;
   if (SELF_MOVE_SKILLS.indexOf(s.type) >= 0) return true;
@@ -3374,6 +3374,12 @@ function computeDash(u, r, c, dr, dc) {
 }
 
 /* 依据技能类型计算可选目标格 */
+function riftVictims(u, r, c) {
+  return DIRS.map(([dr, dc]) => [r + dr, c + dc]).filter(([rr, cc]) => {
+    const t = unitAt(rr, cc);
+    return t && !t.sword && !isMirror(t) && t.player !== u.player && !hiddenFrom(t, u.player);
+  });
+}
 function computeSkillTargets() {
   skillTargets = [];
   dashOptions = [];
@@ -3598,27 +3604,16 @@ function computeSkillTargets() {
     case "riftslash": {
       if (timeAnchorFor(u)) break;
       if (skillSub && skillSub.kind === "rift-landing") {
-        // 第三阶段：落点旁普通攻击范围内的敌方英雄
-        for (const [dr, dc] of DIRS) {
-          const t = unitAt(skillSub.r + dr, skillSub.c + dc);
-          if (t && !t.sword && !isMirror(t) && t.player !== u.player && !hiddenFrom(t, u.player)) {
-            skillTargets.push([skillSub.r + dr, skillSub.c + dc]);
-          }
-        }
-      } else {
-        // 第二阶段：锚点九宫格内的合法落点；包含原地（原地劈），只显示至少有一名敌人可斩击的落点
-        for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
-          const stay = !dr && !dc;
-          const rr = r + dr, cc = c + dc;
-          if (!inBounds(rr, cc)) continue;
-          if (!stay && board[rr][cc]) continue;
-          let hasTarget = false;
-          for (const [er, ec] of DIRS) {
-            const t = unitAt(rr + er, cc + ec);
-            if (t && !t.sword && !isMirror(t) && t.player !== u.player && !hiddenFrom(t, u.player)) { hasTarget = true; break; }
-          }
-          if (hasTarget) skillTargets.push([rr, cc]);
-        }
+        skillTargets = riftVictims(u, skillSub.r, skillSub.c);
+        break;
+      }
+      for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+        const rr = r + dr, cc = c + dc;
+        if (!inBounds(rr, cc) || ((dr || dc) && (isRooted(u) || board[rr][cc]))) continue;
+        const victims = riftVictims(u, rr, cc);
+        if (!victims.length) continue;
+        skillTargets.push([rr, cc]);
+        if (!dr && !dc) skillTargets.push(...victims);
       }
       break;
     }
@@ -5847,11 +5842,33 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
     return; // 尚未结算，等待攻击目标
   }
 
-  // 裂空斩第一段（选择锚点九宫格落点）需要在本地先确定 landing，
-  // 第二段点击敌人时再把 reposition + 目标一起发给服务器。
-  const riftLocalLanding = s.type === "riftslash" && !(skillSub && skillSub.kind === "rift-landing");
-  // 花木兰·所向披靡：直接选择普通攻击范围内的相邻敌人（方向由目标位置决定）
-  if (gameMode === "online" && !riftLocalLanding) {
+  // 选落点只是预览。等目标确定，再记录悔棋、播放特效或发送联机请求。
+  if (s.type === "riftslash") {
+    if (timeAnchorFor(a)) { addLog("裂空斩：请等待时空锚点回归。"); render(); return; }
+    if (skillSub?.kind !== "rift-landing") {
+      if (isTarget(riftVictims(a, r, c), tr, tc)) {
+        skillSub = { kind: "rift-landing", r, c };
+      } else {
+        if (!isTarget(skillTargets, tr, tc)) return;
+        skillSub = { kind: "rift-landing", r: tr, c: tc };
+        computeSkillTargets();
+        addLog("裂空斩：已选落点，请点击与落点相邻的敌人。");
+        render();
+        return;
+      }
+    }
+    const { r: lr, c: lc } = skillSub;
+    const stay = lr === r && lc === c;
+    if (!inBounds(lr, lc) || Math.max(Math.abs(lr-r), Math.abs(lc-c)) > 1 ||
+        (!stay && (isRooted(a) || board[lr][lc])) || !isTarget(riftVictims(a, lr, lc), tr, tc)) {
+      skillSub = null;
+      computeSkillTargets();
+      addLog("裂空斩：落点或目标已失效，请重新选择。");
+      render();
+      return;
+    }
+  }
+  if (gameMode === "online") {
     onlineForward({
       type: "skill",
       from: { r, c },
@@ -6596,42 +6613,8 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
     }
 
     case "riftslash": {
-      if (timeAnchorFor(a)) {
-        addLog("裂空斩：当前已有时空锚点，必须等待它回归后才能再次建立。");
-        render();
-        return;
-      }
-      if (!(skillSub && skillSub.kind === "rift-landing")) {
-        const dr = tr - r, dc = tc - c;
-        const stay = !dr && !dc;
-        if (Math.abs(dr) > 1 || Math.abs(dc) > 1 || !inBounds(tr, tc) || (!stay && board[tr][tc])) {
-          addLog("裂空斩·第二阶段：请选择锚点九宫格内的一个合法落点（可原地劈）。");
-          render();
-          return;
-        }
-        let hasTarget = false;
-        for (const [er, ec] of DIRS) {
-          const t = unitAt(tr + er, tc + ec);
-          if (t && !t.sword && !isMirror(t) && t.player !== a.player && !hiddenFrom(t, a.player)) { hasTarget = true; break; }
-        }
-        if (!hasTarget) {
-          addLog("裂空斩·第二阶段：该落点旁没有可斩击的敌方英雄。");
-          render();
-          return;
-        }
-        skillSub = { kind: "rift-landing", r: tr, c: tc, stay };
-        computeSkillTargets();
-        render();
-        addLog(stay ? "🌌 裂空斩：已选择【原地劈】，请点击相邻敌人。" : "🌌 裂空斩：已选择落点 (" + (tr + 1) + "," + (tc + 1) + ")，请点击相邻敌人。");
-        return;
-      }
       const lr = skillSub.r, lc = skillSub.c;
       const target = unitAt(tr, tc);
-      if (!target || target.sword || isMirror(target) || target.player === a.player || hiddenFrom(target, a.player) || Math.abs(tr - lr) + Math.abs(tc - lc) !== 1) {
-        addLog("裂空斩·第三阶段：请选择落点旁的一名敌方英雄。");
-        render();
-        return;
-      }
       const anchor = addTimeAnchor(a, "rift", r, c);
       if (!anchor) {
         addLog("裂空斩：无法建立时空锚点。");
@@ -8073,7 +8056,9 @@ function activateSkill(idx) {
   skillSub = null;
   computeSkillTargets();
   if (skillTargets.length === 0) {
-    addLog("【" + s.name + "】当前没有可用目标。");
+    if ((s.type === "riftslash" || s.type === "voidstep") && timeAnchorFor(u)) addLog("时空锚点尚未回归，回归后才可再次施法。");
+    else if (s.type === "riftslash") addLog(isRooted(u) ? "定身时只能原地斩击，上下左右没有可攻击的敌人。" : "裂空斩：九宫格内没有紧邻可见敌人的合法落点。");
+    else addLog("【" + s.name + "】当前没有可用目标。");
     render();
     return;
   }
@@ -9865,6 +9850,12 @@ function updateSkillBar() {
       if (!isSd2 && !isChase2 && !isWxtCombo && !isTbCombo && sl !== Infinity && sl <= 0) {
         disabled = true;
         label += " 已用尽";
+      } else if ((s.type === "riftslash" || s.type === "voidstep") && timeAnchorFor(u)) {
+        disabled = true;
+        label += " · 等待锚点回归";
+      } else if (s.type === "voidstep" && isRooted(u)) {
+        disabled = true;
+        label += " · 定身中";
       } else if (!canPaySwords(u, s)) {
         disabled = true;
         label += " 无剑可用";
@@ -9879,6 +9870,8 @@ function updateSkillBar() {
           const tst = u.rbStage || 0;
           label += tst === 0 ? "·第一段待执行" : tst === 1 ? "·第二段待执行" : "·第三段待执行";
         }
+        if (s.type === "titan") label += " · 不耗步";
+        if (s.type === "riftslash") label += skillMode && activeSkillIdx === i && skillSub?.kind === "rift-landing" ? " · 选相邻敌人" : isRooted(u) ? " · 仅原地斩" : " · 选落点或相邻敌人";
         if (s.type === "raikiri") label += "·选择方向";
         if (s.type === "chase") {
           // 追猎状态：可用 / 选择方向 / 选择标记目标 / 选择闪身位置
@@ -11146,15 +11139,14 @@ function aiEnumerate() {
         for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
           const stay = !dr && !dc;
           const lr = pos.r + dr, lc = pos.c + dc;
-          if (!inBounds(lr, lc) || (!stay && board[lr][lc])) continue;
-          for (const [er, ec] of DIRS) {
-            const e = unitAt(lr + er, lc + ec);
-            if (!e || e.sword || e.player === u.player || hiddenFrom(e, u.player)) continue;
+          if (!inBounds(lr, lc) || (!stay && (isRooted(u) || board[lr][lc]))) continue;
+          for (const [rr, cc] of riftVictims(u, lr, lc)) {
+            const e = unitAt(rr, cc);
             const kill = e.hp <= (s.damage == null ? 1.5 : s.damage);
             let sc = (s.damage || 1.5) * w.dmgW + (kill ? w.killW : 0) + 30 + (isTimeStopped(e) ? 0 : 18);
             sc -= dangerAt(lr, lc, u) * (w.riskW / 12);
             if (stay) sc += 2; // 原地劈更安全，AI 略偏好
-            acts.push({ type: "skill", u, pos, target: { r: lr + er, c: lc + ec }, skillIdx: si, reposition: { r: lr, c: lc }, score: sc * w.skillW });
+            acts.push({ type: "skill", u, pos, target: { r: rr, c: cc }, skillIdx: si, reposition: { r: lr, c: lc }, score: sc * w.skillW });
           }
         }
         return;
