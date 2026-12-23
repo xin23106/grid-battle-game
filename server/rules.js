@@ -3227,9 +3227,10 @@ function applyAction(state, player, action) {
     }
     const t = inB(r, c) ? s.board[r][c] : null;
     const canPickHammer = isHammer(t) && t.owner === player && u.heroId === "hillking";
-    if ((s.board[r][c] && !canPickHammer) || isPillar(t)) return err("目标格被占用");
-    if (isSword(t) && u.heroId !== "asura") return err("剑刃阻挡");
-    if (isSword(t) && hasSwordPassiveS(u)) { u.swords = (u.swords || 0) + 1; }
+    const canPickSword = isSword(t) && hasSwordPassiveS(u);
+    if ((s.board[r][c] && !canPickHammer && !canPickSword) || isPillar(t)) return err("目标格被占用");
+    if (isSword(t) && !canPickSword) return err("剑刃阻挡");
+    if (canPickSword) { u.swords = (u.swords || 0) + 1; }
     if (canPickHammer) pickupHammerAtS(s, u, [[r, c]]);
     const wasHidden = isStealthedS(u);
     s.board[r][c] = u; s.board[from.r][from.c] = null;
