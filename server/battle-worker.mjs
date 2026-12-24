@@ -5,8 +5,15 @@ const origin="https://xin23106.github.io";
 export default {
   async fetch(req,env){
     const url=new URL(req.url);
-    if(url.pathname==="/health") return Response.json({service:"grid-battle",version:3},{headers:{"Access-Control-Allow-Origin":origin,"Cache-Control":"no-store"}});
-    if(req.headers.get("Origin")!==origin) return new Response("Forbidden",{status:403});
+    if(url.pathname==="/health") return Response.json({service:"grid-battle",version:4},{headers:{"Access-Control-Allow-Origin":origin,"Cache-Control":"no-store"}});
+    if(url.pathname==="/play/"&&req.method==="GET"){
+      const base=origin+"/grid-battle-game/";
+      const page=await fetch(base,{redirect:"error"});
+      if(!page.ok)return new Response("游戏页面加载失败，请稍后刷新",{status:502});
+      const html=(await page.text()).replace("<head>",'<head><base href="'+base+'">');
+      return new Response(html,{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Frame-Options":"DENY","Referrer-Policy":"no-referrer"}});
+    }
+    if(req.headers.get("Origin")!==origin && req.headers.get("Origin")!=="https://grid-battle-online.2954313801.workers.dev") return new Response("Forbidden",{status:403});
     const post=req.method==="POST" && req.headers.get("Content-Type")?.startsWith("text/plain");
     if((!post && req.headers.get("Upgrade")?.toLowerCase()!=="websocket") || !/^\/[A-Z2-9]{8}$/.test(url.pathname))return new Response("Room required",{status:400});
     return env.ROOMS.get(env.ROOMS.idFromName(url.pathname)).fetch(req);
