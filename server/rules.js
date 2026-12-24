@@ -2748,7 +2748,7 @@ function hasAnyMoveState(s, player) {
 /* 行动收尾：不自动结束回合。
  * 行动完成后仍停留在当前回合，玩家可继续使用锦囊 / 不耗步技能 / 行军令额外移动，
  * 最后手动提交 {type:"end"} 结束回合（仍禁止尚未行动就直接跳过）。 */
-function finish(s, u, isFree, keepOpen) {
+function finish(s, u, isFree, keepOpen, normalAttack = false) {
   if (checkVictory(s)) return;
   const wolfActions = !!(u && isWolfkingS(u) && u.wolfForm === "wolf");
   if (isFree) {
@@ -2767,7 +2767,14 @@ function finish(s, u, isFree, keepOpen) {
       s.turnActorUid = u.uid;
       u.wolfExtraUsed = true;
     } else {
-      u.wolfActionsLeft = Math.max(0, (u.wolfActionsLeft || 0) - 1);
+      // 满月：非击杀普攻结束本轮连动，只有先移动才有第二步。
+      if (normalAttack) {
+        u.wolfActionsLeft = 0;
+        s.turnActionsLeft = 0;
+        s.turnActionUsed = true;
+      } else {
+        u.wolfActionsLeft = Math.max(0, (u.wolfActionsLeft || 0) - 1);
+      }
       if (u.wolfActionsLeft > 0) {
         s.turnActionUsed = false;
         s.turnActionsLeft = 0;
@@ -3372,7 +3379,7 @@ function applyAction(state, player, action) {
         slog(s, "➡ " + uname(s, u) + " 击败目标后占据 (" + (r + 1) + "," + (c + 1) + ")");
       }
     }
-    finish(s, u, false);
+    finish(s, u, false, false, true);
     return { ok: true, state: s };
   }
 
