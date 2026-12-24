@@ -1,3 +1,8 @@
+if(!HEROES.some(h=>h.id==="trickster"))HEROES.push({ id:"trickster",name:"诡术师",icon:"🎭",hp:5,sfx:"magic",tag:"欺诈 · 反制",desc:"以假死诱敌，以纸牌收割。两项技能都不耗步，敌方只能看到受击结果。",
+ passive:{name:"虚实",desc:"敌方看不到诡术师的剩余技能次数和反制状态。假死期间离开棋盘，敌方看到阵亡记录。"},
+ skill:{name:"反",type:"trickReturn",uses:1,free:true,condition:"秘密开启，敌方回合结束后手动结算",desc:"不耗步。暗中记录敌方回合遭受的英雄伤害，下个己方回合再点一次，恢复实际损失并按攻击者分别返还伤害，含溢出伤害。环境伤害不计。致命一击可假死，原格被占则在最近空格复活，逾期未释放则阵亡。"},
+ extraSkills:[{name:"假",type:"trickCard",uses:1,free:true,range:12,condition:"选择任意可见敌方英雄",desc:"不耗步。秘密造成 1 或 2 点伤害，可击杀。首次选 1 点可再发一次 1 点，可同回合更换目标。敌方仅见受伤结果。"}]}
+);
 /* =========================================================================
  * game.js —— 英雄战棋核心逻辑
  * -------------------------------------------------------------------------
@@ -1099,6 +1104,7 @@ function heroPassivesForUnit(u) {
 }
 /* 窃取权柄的可复制列表：主动/额外技能 + 被动；去重并保持稳定顺序 */
 function copyableSkills(u) {
+  if(u?.heroId==="trickster")return [];
   if (!u) return [];
   const out = unitSkills(u).slice();
   for (const p of heroPassivesForUnit(u)) {
@@ -1161,7 +1167,7 @@ function divineSkillPool(player) {
   const existing = divineExistingKeys();
   const pool = [];
   for (const h of HEROES) {
-    if (!h || seen.has(h.id)) continue;
+    if (!h || h.id==="trickster" || seen.has(h.id)) continue;
     const skills = heroSkills(h).slice();
     for (const p of heroPassives(h)) {
       const np = normalizePassiveSkill(p);
@@ -1294,6 +1300,7 @@ function skillUsedThisTurn(u, idx) {
   return !!(u && u.skillTurnUsed && u.skillTurnUsed[idx] === turnSerial);
 }
 function setSkillUsesLeft(u, idx, v) {
+  if(u.heroId==="trickster"&&idx<2&&v>0&&u.usesArr?.[idx]===0)return;
   const skills = unitSkills(u);
   const sk0 = skills[idx];
   if (sk0 && sk0.type === "dragoncharge" && isDragonknight(u)) {
@@ -2105,6 +2112,7 @@ function talismanAvailableFor(id, player) {
 }
 /* 当前玩家是否还有任何可执行的行动（用于“不能直接跳过回合”的兜底） */
 function hasAnyAction(player) {
+  if(tricks[player]?.counter?.ready)return true;
   for (const u of unitsOf(player)) {
     if (u.frozen > 0) continue;
     if (isDisabled(u)) continue; // 被抓取 / 眩晕：本回合无法行动
@@ -2382,7 +2390,7 @@ function pushHistory() {
   if (gameMode === "online") return;
   try {
     history.push(JSON.stringify({
-      board, phase, currentPlayer, winner, unitSeq, toPlace, placedIds,
+      tricks, board, phase, currentPlayer, winner, unitSeq, toPlace, placedIds,
       divineCursor, talisman, talismanUsed, talismanBuff, extraMoves, graveyard, reviveOptions,
       logs, turnActionUsed, turnActionsLeft, turnActionsMax, turnActorUid,
       empowerTurnActive, mists, blackFlames, meteors, meteorSeq, crosses, crossSeq, elementFields, elementFieldSeq,
@@ -2394,6 +2402,7 @@ function pushHistory() {
   } catch (e) { /* 快照失败不影响对局 */ }
 }
 function applyHistorySnapshot(s) {
+  tricks=s.tricks||{};
   divineCursor = s.divineCursor || {1:0, 2:0};
   divineOffer = null;
   divineOfferDismissed = false;
@@ -2478,6 +2487,7 @@ function undoStep() {
 }
 
 function init() {
+  tricks={};lastCardSeq=0;
   divineDraws = {1: [], 2: []};
   divineCursor = {1: 0, 2: 0};
   pickedTalisman = null;
@@ -2696,7 +2706,167 @@ function clearSelection() {
 }
 
 /* 一方的回合开始：恢复“每回合型”技能次数（如阿修罗·剑圣），并清空选中 */
+// One state machine for local play, AI simulation and authoritative rooms.
+function cardKit(ctx){
+  const {board,packs,emit,hit,spot,log,graveyard,spend}=ctx;
+  const player=ctx.player;
+  const pack=p=>packs[p]||(packs[p]={});
+  const live=p=>board.flat().find(u=>u?.heroId==="trickster"&&u.player===p&&!u.titanPart);
+  function begin(){
+    for(const p of [1,2]){
+      const a=packs[p]?.counter;
+      if(!a)continue;
+      if(player!==p)a.watching=true;
+      else if(a.watching){a.ready=true;a.watching=false}
+    }
+  }
+  function record(u,dmg,src){
+    if(u.heroId!=="trickster"||!(dmg>0)||!src?.uid||src.player!==3-u.player||src.player!==player)return;
+    const a=packs[u.player]?.counter;
+    if(!a?.watching||a.uid!==u.uid)return;
+    a.loss+=Math.min(Math.max(0,u.hp),dmg);
+    a.hits[src.uid]=(a.hits[src.uid]||0)+dmg;
+    if(u.hp<=dmg)a.fatal=true;
+  }
+  function vanish(u,pos){
+    const a=packs[u.player]?.counter;
+    if(!a?.fatal||a.uid!==u.uid||a.ghost)return false;
+    a.ghost={unit:u,r:pos.r,c:pos.c};
+    board[pos.r][pos.c]=null;
+    log((ctx.prefix||"")+"玩家"+u.player+"·诡术师 阵亡！");
+    return true;
+  }
+  function expire(){
+    const a=packs[player]?.counter;
+    if(!a?.ready)return;
+    if(a.ghost){
+      const {unit:u,r,c}=a.ghost;
+      graveyard.push({player,heroId:u.heroId,deadUid:u.uid,r,c,usesLeft:0,usesArr:u.usesArr.slice(),snapshot:JSON.parse(JSON.stringify(u))});
+      ctx.kill(3-player);
+    }
+    delete packs[player].counter;
+  }
+  function cast(u,n,to){
+    if(!u||u.heroId!=="trickster"||u.player!==player)return "请选择诡术师";
+    const t=pack(player);
+    if(n===0){
+      if(t.spent||t.counter)return "本局已使用反";
+      spend(u,0,0);t.spent=true;
+      t.counter={uid:u.uid,loss:0,hits:{}};
+    }else if(n===1||n===2){
+      const enemy=board.flat().find(e=>e?.uid===to&&e.player===3-player&&!e.isMinion&&!e.sword&&!e.pillar&&!e.hammer&&!e.titanPart&&!e.isMirror&&e.heroId&&!(e.stealth?.turns>0));
+      if(!enemy||!ctx.target(enemy))return "请选择可见的敌方英雄";
+      if(t.points>=2||t.points===1&&n!==1)return "剩余牌数不足";
+      t.points=(t.points||0)+n;
+      spend(u,1,t.points===1?1:0);
+      emit("hit",ctx.pos(enemy));hit(enemy,n,u);
+    }else return "无效点数";
+  }
+  function release(){
+    const t=packs[player],a=t?.counter;
+    if(!a?.ready)return "还未到反制回合";
+    const u=a.ghost?.unit||live(player);
+    if(!u||u.uid!==a.uid)return "诡术师已阵亡";
+    if(a.ghost){
+      const cell=spot(a.ghost);
+      if(!cell)return "棋盘没有复活空格";
+      board[cell.r][cell.c]=u;
+      emit("return",cell);
+      log("🎭 诡术师重返战场");
+    }
+    delete t.counter;
+    u.hp=Math.min(u.maxHp,Math.max(0,u.hp)+a.loss);
+    for(const [id,n] of Object.entries(a.hits)){
+      const target=board.flat().find(e=>e?.uid===Number(id)&&e.player===3-player&&!e.titanPart);
+      if(target){emit("hit",ctx.pos(target));hit(target,n,u)}
+    }
+  }
+  return {begin,record,vanish,expire,cast,release};
+}
+let tricks={},lastCardSeq=0;
+function trickHidden(u){
+  return u.heroId==="trickster"&&u.player!==(gameMode==="ai"?3-aiPlayer:mySide());
+}
+function cardsLocal(){
+  return cardKit({board,packs:tricks,player:currentPlayer,graveyard,pos:findPos,
+    target:u=>isUnit(u)&&!isMirror(u),spend:setSkillUsesLeft,spot:reviveCellFor,
+    hit:(u,n,src)=>applyDamage(u,n,"skill",src),log:addLog,
+    kill:p=>matchStats.kills[p]++,emit:cardFX});
+}
+function playCard(u,n,target){
+  if(phase!=="battle"||onlineBlocked()||dragonPendingFor(currentPlayer))return false;
+  const release=n===-1;
+  if(!release&&(!u||!findPos(u)||u.player!==currentPlayer||u.frozen>0||skillBlockedByStatus(u)||isDisabled(u)||!skillUsesLeft(u,n?1:0)))return false;
+  if(onlineForward(release?{type:"trickRelease"}:{type:"skill",from:findPos(u),idx:n?1:0,points:n,targetUid:target?.uid}))return true;
+  pushHistory();
+  const issue=release?cardsLocal().release():cardsLocal().cast(u,n,target?.uid);
+  if(issue){history.pop();addLog(issue);render();return false}
+  clearSelection();
+  if(!checkVictory())render();
+  return true;
+}
+function cardButton(text,fn,disabled=false,active=false){
+  const b=document.createElement("button");
+  b.type="button";b.className="skill-btn"+(active?" active":"");b.textContent=text;b.disabled=disabled;
+  b.style.background=active?"linear-gradient(120deg,#a52344,#6e143b)":"linear-gradient(120deg,#48152c,#24172e 70%,#4c2d21)";
+  b.style.color="#ffe4ad";b.style.borderColor=active?"#fff1cc":"#bc8557";
+  b.onclick=fn;skillBarEl.appendChild(b);
+}
+function chooseCard(u,n){
+  if(onlineBlocked()||dragonPendingFor(currentPlayer))return;
+  if(skillMode&&skillSub?.points===n){clearSelection();render();return}
+  clearSelection();selected=findPos(u);if(!selected)return;
+  activeSkillIdx=1;skillMode=true;skillSub={kind:"cards",points:n};computeSkillTargets();render();
+}
+function trickButtons(u,i){
+  const t=tricks[u.player]||{},a=t.counter;
+  const blocked=u.frozen>0||skillBlockedByStatus(u)||isDisabled(u)||!skillUsesLeft(u,i);
+  if(!i){
+    if(!a?.ready)cardButton(a?"♠ 反 · 已设伏":t.spent?"♠ 反 · 已用尽":"♠ 反 · 暗中设伏",()=>playCard(u,0),blocked||t.spent);
+    return;
+  }
+  for(const n of t.points?[1]:[1,2]){
+    const on=skillMode&&skillSub?.points===n;
+    cardButton(on?"取消 · 选择敌方英雄":"♦ 假 · "+n+" 点"+(t.points===2?" · 已用尽":n===1&&!t.points?" · 可再发":""),()=>chooseCard(u,n),blocked||t.points===2,on);
+  }
+}
+function cardFX(kind,pos){
+  if(!pos||typeof requestAnimationFrame!=="function"||visualReduce())return;
+  requestAnimationFrame(()=>{
+    const cell=boardEl.querySelectorAll(".cell")[pos.r*SIZE+pos.c];
+    if(!cell||!cell.animate)return;
+    const rect=cell.getBoundingClientRect(),w=rect.width,x=rect.left+w/2,y=rect.top+w/2;
+    const strike=kind==="hit",reverse=kind==="return",count=strike?5:10;
+    for(let i=0;i<count;i++){
+      const a=i*2.4,red=i%2===0;
+      const el=document.createElement("span");
+      el.setAttribute("aria-hidden","true");
+      el.style.cssText="position:fixed;pointer-events:none;z-index:9998;display:grid;place-items:center;background:linear-gradient(135deg,#fffdf1,#e9c894);border:1px solid #fec66a;box-shadow:0 0 9px #ef22468a,inset 0 0 0 2px #432032;border-radius:9%;font:bold "+w*.17+"px Georgia;color:"+(red?"#bc113b":"#25142e")+";width:"+w*.225+"px;height:"+w*.32+"px;left:"+(x-w*.112)+"px;top:"+(y-w*.16)+"px";
+      el.textContent="♦♠♥♣"[i%4];document.body.appendChild(el);
+      const frame=(dx,dy,rot,k,opacity)=>({transform:"perspective(320px) translate("+dx*w+"px,"+dy*w+"px) rotate("+rot+"deg) rotateY("+k+"deg)",opacity});
+      const frames=strike?[frame(-.85,.52-i*.13,-85,76,0),frame(-.39,.28-i*.1,25,9,1),frame(0,0,135,0,1),frame(.72,-.6+i*.16,300,85,0)]:
+        [frame(0,0,i*20,90,0),frame(.34*Math.cos(a),.34*Math.sin(a),i*45,12,1),frame(.76*Math.cos(a),.66*Math.sin(a)-.26,i*80,210,0)];
+      const anim=el.animate(frames,{duration:strike?480:620,delay:i*(strike?38:17),direction:reverse?"reverse":"normal",easing:"cubic-bezier(.21,.63,.42,1)",fill:"both"});
+      anim.onfinish=anim.oncancel=()=>el.remove();
+    }
+    if(strike)cell.animate([{filter:"brightness(1)"},{filter:"brightness(2.1) saturate(.7)",transform:"translateX(3%)"},{filter:"brightness(1)",transform:"translateX(0)"}],{duration:260,delay:125});
+  });
+}
+function cardArt(){
+  const v=window.HeroVisuals;if(!v)return;
+  for(const key of ["visualHTML","portraitHTML"]){
+    const original=v[key];
+    v[key]=function(id,cls,form){
+      if(id!=="trickster")return original.call(v,id,cls,form);
+      const full=key==="visualHTML";
+      return '<span class="'+(full?'hero-figure-wrap':'hero-art-wrap hero-art-premium')+' '+(cls||'')+'"><img alt="诡术师" draggable="false" style="object-fit:contain;width:100%;height:100%" class="'+(full?'hero-figure hero-sprite-image':'hero-art-img')+'" src="trickster.png"></span>';
+    };
+  }
+}
+cardArt();
+
 function beginTurn() {
+  cardsLocal().begin();
   turnSerial += 1;
   const isExtraTurn = !!turnFxExtra; // 行军令额外回合：不按真实自身回合结算鸦天狗
   // 旧回合不可撤销。清空旧快照，避免达到 40 条上限后下界一直卡在 40。
@@ -2785,6 +2955,8 @@ function beginTurn() {
 
 /* 结束当前玩家回合并交给对手（含行军令额外回合）。不含“自动跳过无行动玩家”。 */
 function endTurnOnce() {
+  cardsLocal().expire();
+  if(checkVictory())return;
   if (window.BattlefieldScenes) window.BattlefieldScenes.beforeTurnEnd(currentPlayer);
   // 毒雾：当前玩家位于毒雾格的英雄各受 0.5（在回合结束、离开判定后结算）
   applyMistPoison(currentPlayer);
@@ -2934,8 +3106,8 @@ function afterAction(actor, isFree, keepOpen, normalAttack = false) {
 function checkVictory() {
   if (window.GameTutorial && window.GameTutorial.active) return false;
   if (phase !== "battle") return false;
-  const p1 = aliveCount(1);
-  const p2 = aliveCount(2);
+  const p1 = aliveCount(1)||tricks[1]?.counter?.ghost||0;
+  const p2 = aliveCount(2)||tricks[2]?.counter?.ghost||0;
   if (p1 === 0 || p2 === 0) {
     phase = "over";
     winner = p1 === 0 ? 2 : 1;
@@ -3416,6 +3588,12 @@ function computeSkillTargets() {
   const { r, c } = selected;
 
   switch (s.type) {
+    case "trickCard":
+      for(let y=0;y<SIZE;y++)for(let x=0;x<SIZE;x++){
+        const e=unitAt(y,x);
+        if(isUnit(e)&&e.player===3-u.player&&!e.isMinion&&!isMirror(e)&&!isStealthed(e))skillTargets.push([y,x]);
+      }
+      break;
     case "damage_single":
     case "freeze":
       for (const [rr, cc] of cellsWithin(r, c, s.range, false)) {
@@ -4217,6 +4395,7 @@ function moveHero(r, c) {
 
 /* 单位阵亡统一处理（伤害 / 生命代价共用）：记录、移除、音画、锻剑、击杀刷新、战绩 */
 function handleUnitDeath(target, source, pos) {
+  if(target?.heroId==="trickster"&&cardsLocal().vanish(target,pos))return;
   if (!target || !pos) return;
   if (window.BattlefieldScenes && window.BattlefieldScenes.onDeath(target, source, pos)) return;
   // 小亡灵：独立召唤物，死亡直接移除，不进入墓地、不留十字架/剑刃
@@ -4558,6 +4737,7 @@ function applyDamage(target, amount, kind, source, opts) {
   }
   const furyBefore = dmg > 0 ? berserkerStage(target) : 0;
   const hpBeforeSoul = target.hp;
+  if(target.heroId==="trickster")cardsLocal().record(target,dmg,source);
   if (dmg > 0) target.hp -= dmg;
   if (dmg > 0 && target.hp > 0 && berserkerStage(target) > furyBefore)
     reactionFx("rage","berserker",pos,null,{stage:berserkerStage(target)});
@@ -5655,6 +5835,7 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
   }
   const s = activeSkillOf(a);
   if (!s) { clearSelection(); render(); return; }
+  if(s.type==="trickCard"){playCard(a,skillSub?.points,unitAt(tr,tc));return}
   if (s.type === "wolfshift") { activateSkill(activeSkillIdx); return; }
   if (elementCast) {
     if (elementCast.actorUid !== a.uid) { elementCast = null; clearSelection(); render(); return; }
@@ -6308,6 +6489,7 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
       const debt = Math.min(3, target.soulDebt || 0);
       const actual = Math.min(debt, Math.max(0, target.hp));
       target.soulDebt = 0;
+      cardsLocal().record(target,debt,a);
       target.hp = Math.max(0, target.hp - debt);
       if (target.hp > 0) checkDragonAwakening(target);
       addLog("⛓ 灵魂清算：" + label(a) + " 对 " + label(target) + " 造成 " + actual + " 点真实伤害，灵魂债务归零。");
@@ -9063,6 +9245,7 @@ function detectVisualDeltas() {
   visualPositions = now;
 }
 function enqueueMove(uid, from, to, snap) {
+  if(snap?.heroId==="trickster"){cardFX("scatter",from);cardFX("return",to)}
   const q = moveQueues.get(uid) || [];
   q.push({ from, to, snap });
   while (q.length > 4) q.shift();
@@ -9164,6 +9347,7 @@ function startNextMove(uid) {
   }
 }
 function spawnDeathGhost(prev) {
+  if(prev?.snap?.heroId==="trickster")cardFX("scatter",prev.pos);
   if (!prev || !prev.snap || visualReduce()) return;
   const cells = boardEl.querySelectorAll(".cell");
   const cell = cells[prev.pos.r * SIZE + prev.pos.c];
@@ -9714,8 +9898,8 @@ function updateHeroCard() {
     const isDivine = u.divineSkill && sk === u.divineSkill;
     const sl = skillUsesLeft(u, i);
     const onceUsed = sk.oncePerTurn && skillUsedThisTurn(u, i);
-    const cd = isP ? "被动" : (onceUsed ? "本回合已用" : (sl === Infinity ? "∞" : (sl > 0 ? "剩 " + sl : "已用尽")));
-    const meta = (isCopied && u.copiedFrom
+    const cd = trickHidden(u)?"虚实 · 保密":isP ? "被动" : (onceUsed ? "本回合已用" : (sl === Infinity ? "∞" : (sl > 0 ? "剩 " + sl : "已用尽")));
+    const meta = trickHidden(u)?"虚实 · 剩余次数不可见":(isCopied && u.copiedFrom
       ? "窃取来源：" + u.copiedFrom.name + " · 独立次数 · "
       : "") + (isDivine && u.divineFrom
       ? "请神来源：" + u.divineFrom.name + " · 独立次数 · "
@@ -9727,7 +9911,7 @@ function updateHeroCard() {
         (sk.free ? " · 不消耗行动" : "") +
         (sk.costSwords ? " · 消耗剑 " + sk.costSwords : "") + " · 释放条件：" + (sk.condition || "无");
     return '<div class="hc-skill">' +
-      '<div class="hc-skill-name">' + (window.HeroVisuals ? window.HeroVisuals.skillIcon(sk.type) : "") + '【' + sk.name + '】 <span class="hc-cd ' + (isP || sl === Infinity || sl > 0 ? "ready" : "cool") + '">' + cd + "</span></div>" +
+      '<div class="hc-skill-name">' + (window.HeroVisuals ? window.HeroVisuals.skillIcon(sk.type) : "") + '【' + sk.name + '】 <span class="hc-cd ' + (trickHidden(u)||isP || sl === Infinity || sl > 0 ? "ready" : "cool") + '">' + cd + "</span></div>" +
       '<div class="hc-skill-desc">' + sk.desc + "</div>" +
       '<div class="hc-skill-meta">' + meta + "</div></div>";
   }).join("");
@@ -9837,8 +10021,12 @@ function updateHeroCard() {
 function updateSkillBar() {
   if (!skillBarEl) return;
   skillBarEl.innerHTML = "";
+  const a=tricks[currentPlayer]?.counter;
+  const owned=phase==="battle"&&!onlineBlocked()&&!(gameMode==="ai"&&aiPlayer===currentPlayer);
+  if(owned&&a?.ready)cardButton("♠ 反 · "+(a.ghost?"复活并":"")+"返还 "+Object.values(a.hits).reduce((x,y)=>x+y,0)+" 点 · 本回合有效",()=>playCard(null,-1),false,true);
   const u = selected ? board[selected.r][selected.c] : null;
   if (phase !== "battle" || !u || u.player !== currentPlayer) {
+    if(owned&&a?.ready)return;
     const b = document.createElement("button");
     b.className = "skill-btn";
     b.disabled = true;
@@ -9850,6 +10038,7 @@ function updateSkillBar() {
   skills.forEach((s, i) => {
     const b = document.createElement("button");
     b.className = "skill-btn";
+    if(u.heroId==="trickster"&&i<2){if(owned)trickButtons(u,i);return}
     b.dataset.skillIdx = String(i);
     b.dataset.skillType = s.type || "";
     const isCopied = u.copiedSkill && s === u.copiedSkill;
@@ -10010,6 +10199,7 @@ function renderDetailCard() {
   unitSkills(u).forEach((sk, i) => {
     const isP = isPassiveSkill(sk);
     const sl = skillUsesLeft(u, i);
+    if(trickHidden(u)){html+='<div class="dc-skill"><b>'+sk.name+'</b><div>'+sk.desc+'</div><small>虚实 · 剩余次数不可见</small></div>';return}
     html += '<div class="dc-skill"><b>' + (isP ? "被动 · " : "主动 · ") + sk.name + "</b><div>" + sk.desc + "</div>" +
       (isP ? "" : '<div class="dc-meta">' + (sk.perTurn ? "每回合 " + sk.perTurn + " 次" : "剩余次数 " + (sl === Infinity ? "∞" : sl + " / " + sk.uses)) +
         (sk.costSwords ? " · 每次消耗剑 " + sk.costSwords : "") + " · 释放条件：" + (sk.condition || "无") + "</div>") +
@@ -10276,6 +10466,8 @@ function updatePanel() {
   updateTalismanUI();
   renderDetailCard();
   updateSkillBar();
+  if(skillMode&&skillSub?.kind==="cards")turnHintEl.textContent="假 · 点选高亮的敌方英雄，造成 "+skillSub.points+" 点伤害";
+  else if(phase==="battle"&&tricks[currentPlayer]?.counter?.ghost&&!(gameMode==="ai"&&aiPlayer===currentPlayer))turnHintEl.textContent="诡术师假死中，请在回合结束前点「反」复活";
   skipBtn.classList.toggle("hidden", phase !== "battle");
   if (undoBtn) {
     undoBtn.classList.toggle("hidden", phase === "over");
@@ -12069,6 +12261,7 @@ function heroPassivesForUnitS(u) {
   return out;
 }
 function copyableSkillsS(u) {
+  if(u?.heroId==="trickster")return [];
   if (!u) return [];
   const out = unitSkills(u).slice();
   for (const p of heroPassivesForUnitS(u)) {
@@ -12121,7 +12314,7 @@ function divineSkillPoolS(s) {
   const existing = divineExistingKeysS(s);
   const pool = [];
   for (const h of HEROES) {
-    if (!h || seen.has(h.id)) continue;
+    if (!h || h.id==="trickster" || seen.has(h.id)) continue;
     const skills = heroSkills(h).slice();
     for (const p of heroPassivesS(h)) {
       const np = normalizePassiveSkillS(p);
@@ -12441,6 +12634,7 @@ function skillUsedThisTurnS(s, u, idx) {
   return !!(u && u.skillTurnUsed && u.skillTurnUsed[idx] === (s.turnSerial || 0));
 }
 function setSkillUses(s, u, idx, v) {
+  if(u.heroId==="trickster"&&idx<2&&v>0&&u.usesArr?.[idx]===0)return;
   const skills = unitSkills(u);
   const sk0 = skills[idx];
   if (sk0 && sk0.type === "dragoncharge" && isDragonknightS(u)) {
@@ -14165,6 +14359,7 @@ function applyDamage(s, target, amount, source, opts) {
     slog(s, "👹 鬼雄：" + uname(s, target) + " 生命锁定为 1，并对九宫格内敌人反击 2 点");
   }
   const hpBeforeSoul = target.hp;
+  if(target.heroId==="trickster")cardsS(s).record(target,dmg,source);
   if (dmg > 0) { target.hp -= dmg; slog(s, uname(s, target) + " 受到 " + dmg + " 点伤害（余 " + target.hp + "）"); }
   if (target.hp > 0) checkDragonAwakeningS(s, target);
   // 灵魂烙印：记录实际损失生命为灵魂债务（最多 3 点）。
@@ -14195,6 +14390,7 @@ function applyDamage(s, target, amount, source, opts) {
 }
 /* 单位阵亡统一处理（伤害 / 生命代价共用） */
 function handleUnitDeathS(s, target, source, pos) {
+  if(target?.heroId==="trickster" && cardsS(s).vanish(target,pos))return;
   if (!target || !pos) return;
   if (target.neutral) {
     s.board[pos.r][pos.c] = null;
@@ -14582,7 +14778,98 @@ function tickElementFieldsS(s, player) {
   }
 }
 
+// One state machine for local play, AI simulation and authoritative rooms.
+function cardKit(ctx){
+  const {board,packs,emit,hit,spot,log,graveyard,spend}=ctx;
+  const player=ctx.player;
+  const pack=p=>packs[p]||(packs[p]={});
+  const live=p=>board.flat().find(u=>u?.heroId==="trickster"&&u.player===p&&!u.titanPart);
+  function begin(){
+    for(const p of [1,2]){
+      const a=packs[p]?.counter;
+      if(!a)continue;
+      if(player!==p)a.watching=true;
+      else if(a.watching){a.ready=true;a.watching=false}
+    }
+  }
+  function record(u,dmg,src){
+    if(u.heroId!=="trickster"||!(dmg>0)||!src?.uid||src.player!==3-u.player||src.player!==player)return;
+    const a=packs[u.player]?.counter;
+    if(!a?.watching||a.uid!==u.uid)return;
+    a.loss+=Math.min(Math.max(0,u.hp),dmg);
+    a.hits[src.uid]=(a.hits[src.uid]||0)+dmg;
+    if(u.hp<=dmg)a.fatal=true;
+  }
+  function vanish(u,pos){
+    const a=packs[u.player]?.counter;
+    if(!a?.fatal||a.uid!==u.uid||a.ghost)return false;
+    a.ghost={unit:u,r:pos.r,c:pos.c};
+    board[pos.r][pos.c]=null;
+    log((ctx.prefix||"")+"玩家"+u.player+"·诡术师 阵亡！");
+    return true;
+  }
+  function expire(){
+    const a=packs[player]?.counter;
+    if(!a?.ready)return;
+    if(a.ghost){
+      const {unit:u,r,c}=a.ghost;
+      graveyard.push({player,heroId:u.heroId,deadUid:u.uid,r,c,usesLeft:0,usesArr:u.usesArr.slice(),snapshot:JSON.parse(JSON.stringify(u))});
+      ctx.kill(3-player);
+    }
+    delete packs[player].counter;
+  }
+  function cast(u,n,to){
+    if(!u||u.heroId!=="trickster"||u.player!==player)return "请选择诡术师";
+    const t=pack(player);
+    if(n===0){
+      if(t.spent||t.counter)return "本局已使用反";
+      spend(u,0,0);t.spent=true;
+      t.counter={uid:u.uid,loss:0,hits:{}};
+    }else if(n===1||n===2){
+      const enemy=board.flat().find(e=>e?.uid===to&&e.player===3-player&&!e.isMinion&&!e.sword&&!e.pillar&&!e.hammer&&!e.titanPart&&!e.isMirror&&e.heroId&&!(e.stealth?.turns>0));
+      if(!enemy||!ctx.target(enemy))return "请选择可见的敌方英雄";
+      if(t.points>=2||t.points===1&&n!==1)return "剩余牌数不足";
+      t.points=(t.points||0)+n;
+      spend(u,1,t.points===1?1:0);
+      emit("hit",ctx.pos(enemy));hit(enemy,n,u);
+    }else return "无效点数";
+  }
+  function release(){
+    const t=packs[player],a=t?.counter;
+    if(!a?.ready)return "还未到反制回合";
+    const u=a.ghost?.unit||live(player);
+    if(!u||u.uid!==a.uid)return "诡术师已阵亡";
+    if(a.ghost){
+      const cell=spot(a.ghost);
+      if(!cell)return "棋盘没有复活空格";
+      board[cell.r][cell.c]=u;
+      emit("return",cell);
+      log("🎭 诡术师重返战场");
+    }
+    delete t.counter;
+    u.hp=Math.min(u.maxHp,Math.max(0,u.hp)+a.loss);
+    for(const [id,n] of Object.entries(a.hits)){
+      const target=board.flat().find(e=>e?.uid===Number(id)&&e.player===3-player&&!e.titanPart);
+      if(target){emit("hit",ctx.pos(target));hit(target,n,u)}
+    }
+  }
+  return {begin,record,vanish,expire,cast,release};
+}
+function cardsS(s){
+  return cardKit({prefix:"☠ ",board:s.board,packs:s.tricks||(s.tricks={}),player:s.currentPlayer,graveyard:s.graveyard,
+    pos:u=>findPos(s,u),target:u=>isUnit(u)&&!isMirrorS(u),spend:(u,i,n)=>setSkillUses(s,u,i,n),
+    spot:g=>reviveCellForS(s,g),hit:(u,n,src)=>applyDamage(s,u,n,src),log:m=>slog(s,m),
+    kill:p=>{if(s.stats)s.stats.kills[p]++},
+    emit:(kind,p)=>{
+      if(!p)return;
+      const seq=(s.trickSeq||0)+1;s.trickSeq=seq;
+      s.trickFx=[...(s.trickFx||[]).slice(-11),{kind,seq,r:p.r,c:p.c}];
+    }
+  });
+}
+
 function beginTurn(s) {
+  cardsS(s).begin();
   s.turnSerial = (s.turnSerial || 0) + 1;
   const isExtraTurn = !!s.turnIsExtra; // 行军令额外回合：不推进鸦天狗
   s.turnIsExtra = false;
@@ -14647,6 +14934,7 @@ function heroHasFreeUses(s, u) {
 /* 是否还有可执行行动（用于“不能直接跳过回合”与“无行动自动跳过”）
  * 被抓取 / 冰封的单位不能行动，因此不计入 */
 function hasAnyActionState(s, player) {
+  if(s.tricks?.[player]?.counter?.ready)return true;
   for (const u of unitsOf(s, player)) {
     if (u.frozen > 0) continue;
     if (isDisabled(u)) continue; // 抓取 / 眩晕：本回合无法移动/攻击/用技能
@@ -14766,6 +15054,8 @@ function finish(s, u, isFree, keepOpen, normalAttack = false) {
   }
 }
 function endTurnOnce(s) {
+  cardsS(s).expire();
+  if(checkVictory(s))return;
   const ended = s.currentPlayer;
   sceneBeforeTurnEndS(s, ended);
   if (checkVictory(s)) return;
@@ -14829,7 +15119,7 @@ function settleStuckTurns(s) {
   }
 }
 function checkVictory(s) {
-  const p1 = unitsOf(s, 1).length, p2 = unitsOf(s, 2).length;
+  const p1 = unitsOf(s, 1).length||s.tricks?.[1]?.counter?.ghost||0, p2 = unitsOf(s, 2).length||s.tricks?.[2]?.counter?.ghost||0;
   if (p1 === 0 || p2 === 0) {
     s.phase = "over"; s.winner = p1 === 0 ? 2 : 1;
     // 对局结束：清理临时石柱 / 毒雾 / 潜行状态
@@ -15011,6 +15301,13 @@ function applyAction(state, player, action) {
     s.logSeq = keepSeq;
     slog(s, "↩ 玩家" + player + " 悔棋：回退到上一步");
     return { ok: true, state: s };
+  }
+  if(act==="trickRelease"){
+    pushUndo();
+    const issue=cardsS(s).release();
+    if(issue)return err(issue);
+    checkVictory(s);
+    return {ok:true,state:s};
   }
   if (act === "end") {
     if (s.turnActionsLeft === s.turnActionsMax && hasAnyActionState(s, player) && hasAnyMoveState(s, player)) return err("必须先行动，不能直接跳过回合");
@@ -15376,6 +15673,14 @@ function applyAction(state, player, action) {
     if (sk.oncePerTurn && skillUsedThisTurnS(s, u, idx)) return err("【" + sk.name + "】每个回合最多使用 1 次");
     if (sk.costSwords && (u.swords || 0) < sk.costSwords) return err("没有剑，无法发动剑圣");
     if (!skillFreeForS(u, sk) && !canActNow(s, u)) return err("本回合已经行动过了");
+    if(sk.type==="trickReturn"||sk.type==="trickCard"){
+      if(u.heroId!=="trickster"||idx!==(sk.type==="trickCard"?1:0))return err("无效技能");
+      if(idx===1&&![1,2].includes(action.points))return err("请选择 1 或 2 点");
+      const issue=cardsS(s).cast(u,idx?action.points:0,action.targetUid);
+      if(issue)return err(issue);
+      checkVictory(s);
+      return {ok:true,state:s};
+    }
     if (sk.type === "mirrorclone" || sk.type === "mirrorshift") {
       slog(s, uname(s, u) + " 释放【" + sk.name + "】", { only: player });
     } else {
@@ -15593,6 +15898,7 @@ function applyAction(state, player, action) {
       const debt = Math.min(3, t.soulDebt || 0);
       const actual = Math.min(debt, Math.max(0, t.hp));
       t.soulDebt = 0;
+      cardsS(s).record(t,debt,u);
       t.hp = Math.max(0, t.hp - debt);
       if (t.hp > 0) checkDragonAwakeningS(s, t);
       slog(s, "⛓ 灵魂清算：" + uname(s, u) + " 对 " + uname(s, t) + " 造成 " + actual + " 点真实伤害，灵魂债务归零");
@@ -16414,11 +16720,10 @@ function applyAction(state, player, action) {
   return err("未知行动");
 }
 
-
 return {applyAction,clone,endTurn};
 })();
 function aiSnapshot(scene) {
-  return aiRules.clone({board,phase,currentPlayer,turnSerial,unitSeq,turnActionsMax,turnActionsLeft,
+  return aiRules.clone({tricks:{[aiPlayer]:tricks[aiPlayer]},board,phase,currentPlayer,turnSerial,unitSeq,turnActionsMax,turnActionsLeft,
     turnActionUsed,turnActorUid,empowerTurnActive,extraMoves,extraTurnPending,
     ...talismanBuff,mists,blackFlames,meteors,meteorSeq,crosses,crossSeq,elementFields,
     elementFieldSeq,timeAnchors,timeAnchorSeq,holyDomains,holyDomainSeq,graveyard,
@@ -16562,6 +16867,17 @@ async function aiTakeTurn(active) {
   };
   if (!await wait(550)) return;
   for (const u of unitsOf(aiPlayer)) if (u.dragonPending) chooseDragonFormAI(u);
+  if(tricks[aiPlayer]?.counter?.ready){playCard(null,-1);if(!await wait(850))return}
+  const actor=unitsOf(aiPlayer).find(u=>u.heroId==="trickster");
+  if(actor&&!skillBlockedByStatus(actor)&&!actor.frozen){
+    const targets=()=>unitsOf(3-aiPlayer).filter(e=>!e.isMinion&&!isStealthed(e)&&!isMirror(e)).sort((a,b)=>a.hp+a.shield-b.hp-b.shield);
+    if(skillUsesLeft(actor,0)&&targets().some(e=>{const p=findPos(e),q=findPos(actor);return Math.abs(p.r-q.r)+Math.abs(p.c-q.c)<=3}))playCard(actor,0);
+    for(let i=0;i<2&&active()&&skillUsesLeft(actor,1);i++){
+      const e=targets()[0];if(!e)break;
+      if(!playCard(actor,tricks[aiPlayer]?.points||e.hp+e.shield<=1?1:2,e))break;
+      if(!await wait(850))return;
+    }
+  }
   const card = talisman[aiPlayer] && getTalismanById(talisman[aiPlayer]);
   if (aiUseTalisman() && active() && !await preview(null,"使用锦囊 · "+(card?.name || "锦囊"),1150)) return;
   for (let i=0; i<8 && active(); i++) {
@@ -17009,6 +17325,9 @@ function applyRemoteState(state) {
     overlayBtn.disabled = false;
   }
   mergeServerLog(state);
+  tricks=state.tricks||{};
+  if(bfxPrevSnap&&state.trickSeq>lastCardSeq)for(const e of state.trickFx||[])if(e.seq>lastCardSeq)cardFX(e.kind,e);
+  lastCardSeq=state.trickSeq||0;
   const prevSnap = bfxPrevSnap;      // 上一份快照（首个状态 / 重连后为 null → 不重播历史）
   if (!prevSnap) clearVisualFx();     // 首个权威状态 / 重连：清理旧动画队列，避免跨局残留
   const prevTurn = currentPlayer;
@@ -17811,7 +18130,7 @@ window.GameAPI = {
     divineOfferDismissed = false;
     talismanBuff = { assaultPlayer: 0, guardPlayer: 0, guardTurns: 0 };
     extraMoves = 0;
-    graveyard = [];
+    tricks={};graveyard = [];
     reviveOptions = [];
     mists = {};
     blackFlames = {};
