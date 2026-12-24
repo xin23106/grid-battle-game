@@ -1518,7 +1518,8 @@ function slog(s, text, opts) {
   const e = { id: s.logSeq, text };
   if (opts && opts.only) e.only = opts.only; // 仅对该玩家可见（隐身坐标等）
   s.log.push(e);
-  if (s.log.length > 200) s.log.splice(0, s.log.length - 200);
+  // Private draw receipts survive undo and ordinary log pruning.
+  if (s.log.length > 200) s.log.splice(s.log.findIndex(entry => !entry.divineDraw), 1);
   return s.logSeq;
 }
 function uname(s, u) {
@@ -1613,7 +1614,7 @@ function createState() {
            toPlace: PER_PLAYER, placed: { 1: [], 2: [] }, pools: cardSlotsPools(cardSlots), cardSlots, turnActionUsed: false,
            turnActionsMax: 1, turnActionsLeft: 1, turnActorUid: 0, empowerTurnActive: false, undoLocked: false,
            talisman: { 1: drawTalismanId(), 2: null }, talismanUsed: { 1: false, 2: false }, wildcards: cardSlotsWildcards(cardSlots),
-           talismanChoice: { player: 2, options: p2Options, done: false }, divineOffer: null,
+           talismanChoice: { player: 2, options: p2Options, done: false }, divineOffer: null, divineCursor: {1:0, 2:0},
            assaultPlayer: 0, guardPlayer: 0, guardTurns: 0, extraMoves: 0, extraTurnPending: false, graveyard: [], mists: {}, blackFlames: {}, elementFields: [], elementFieldSeq: 0, meteors: [], meteorSeq: 0, crosses: [], crossSeq: 0,
            timeAnchors: [], timeAnchorSeq: 0, holyDomains: [], holyDomainSeq: 0,
            stats: { damage: { 1: 0, 2: 0 }, kills: { 1: 0, 2: 0 }, startedAt: 0, endedAt: 0, lastKiller: null },
@@ -3027,6 +3028,7 @@ function applyAction(state, player, action) {
     const keepLog = s.log, keepSeq = s.logSeq;
     const snap = JSON.parse(s._undo.pop());
     const remaining = s._undo;
+    s.divineCursor = snap.divineCursor || {1:0, 2:0};
     Object.assign(s, snap);
     s._undo = remaining;
     s.log = keepLog;
@@ -3068,11 +3070,17 @@ function applyAction(state, player, action) {
           if (s.divineOffer.player === player) { s.divineOffer.omni = omniUsed; return { ok: true, state: s }; }
           return err("另一名玩家的请神令尚未完成");
         }
-        const offer = drawDivineOfferS(s, player);
+        const index = s.divineCursor?.[player] || 0;
+        // The server retains private log entries when restoring a board snapshot.
+        const receipt = s.log.find(e => e.only === player && e.divineDraw?.index === index);
+        const offer = receipt ? {player, options: clone(receipt.divineDraw.options)} : drawDivineOfferS(s, player);
         offer.omni = !!omniUsed;
         if (!offer.options.length) return err("请神令：当前没有可抽取的未登场英雄技能");
         s.divineOffer = offer;
-        slog(s, omniUsed ? "🌈 全能锦囊转化为请神令，抽取了两个神技" : "📜 请神令抽取了两个神技，等待玩家选择", { only: player });
+        if (!receipt) {
+          slog(s, omniUsed ? "🌈 全能锦囊转化为请神令，抽取了两个神技" : "📜 请神令抽取了两个神技，等待玩家选择", { only: player });
+          s.log[s.log.length - 1].divineDraw = {index, options:clone(offer.options)};
+        }
         return { ok: true, state: s };
       }
       // 第二阶段：校验候选、目标与重复赋予，然后正式消耗锦囊。
@@ -3089,8 +3097,14 @@ function applyAction(state, player, action) {
       }
       pushUndo();
       grantDivineSkillS(s, u, opt);
+      if (!s.divineCursor) s.divineCursor = {1:0, 2:0};
+      s.divineCursor[player]++;
       s.divineOffer = null;
-      s.talismanUsed[player] = true;
+      if (slot >= 0) bonus.splice(slot, 1);
+      else {
+        s.talismanUsed[player] = true;
+        promoteSceneTalismanS(s, player);
+      }
       if (omniUsed) {
         slog(s, "🌈 玩家" + player + " 使用全能锦囊，转化为【请神令】：抽取【" + opt.skillName + "】（" + opt.sourceHeroName + "），赋予 " + uname(s, u));
       } else {
