@@ -10335,6 +10335,25 @@ function buildShareLink(code) {
   const origin = location.protocol + "//" + webHost + (location.port ? ":" + location.port : "");
   return origin + location.pathname + "?" + params.toString();
 }
+// Only publish the room code. Seat credentials stay in this tab.
+let sharedRoomCode = "";
+function syncRoomAddress(net) {
+  if (net.cloud && net.code && /^[A-Z2-9]{8}$/.test(net.code)) {
+    if (sharedRoomCode === net.code) return;
+    sharedRoomCode = net.code;
+    try { window.history.replaceState(window.history.state, "", buildShareLink(net.code)); } catch {}
+  } else if (sharedRoomCode) {
+    const old = sharedRoomCode;
+    sharedRoomCode = "";
+    try {
+      const url = new URL(location.href);
+      if (url.searchParams.get("room") === old) {
+        url.searchParams.delete("room");
+        window.history.replaceState(window.history.state, "", url.href);
+      }
+    } catch {}
+  }
+}
 function updateShareLink() {
   if (!shareRowEl) return;
   const show = !!window.NET && !!window.NET.code && window.NET.myPlayer === 1;
@@ -10342,6 +10361,8 @@ function updateShareLink() {
   document.getElementById("room-tools").classList.toggle("hidden", !window.NET?.code || !window.NET.cloud);
   document.getElementById("copy-code").textContent = window.NET?.code ? "复制房间号 " + window.NET.code : "复制房间号";
   document.getElementById("invite-live").classList.toggle("hidden", !show);
+  const manual = document.getElementById("manual-invite");
+  if (manual) manual.hidden = !show || !window.NET.cloud;
   if (window.NET?.cloud) {
     for (const el of [shareHostRowEl, phoneRowEl, shareHintEl]) el?.classList.add("hidden");
     if (show) shareInputEl.value = buildShareLink(window.NET.code);
@@ -12335,6 +12356,7 @@ window.onNetStart = () => {
   updateModeBadge();
 };
 window.onNetStatus = (NET) => {
+  syncRoomAddress(NET);
   if (phase === "over" && gameMode === "online") updateRematch();
   netState.connected = NET.connected;
   netState.room = NET.code;
@@ -12685,6 +12707,21 @@ serverConnectEl.addEventListener("click", () => {
   if (onlineStatus) onlineStatus.textContent = window.NET.cloud ? "已恢复云端联机，请创建或加入房间。" : "正在连接 " + window.NET.serverUrl + " ...";
   setTimeout(syncServerInput, 600);
 });
+const manualInvite = document.createElement("button");
+manualInvite.id = "manual-invite";
+manualInvite.className = "menu-mini";
+manualInvite.type = "button";
+manualInvite.hidden = true;
+manualInvite.textContent = "备用邀请";
+manualInvite.addEventListener("click", () => {
+  const code = window.NET?.code;
+  if (!code || !window.NET.cloud || window.NET.myPlayer !== 1) return;
+  const alternate = location.hostname === "xin23106.github.io"
+    ? "https://grid-battle-online.2954313801.workers.dev/play/"
+    : "https://xin23106.github.io/grid-battle-game/";
+  window.prompt("房间号 "+code+" · 长按复制另一入口的邀请链接", alternate+"?room="+code);
+});
+document.getElementById("room-tools").appendChild(manualInvite);
 for(const id of ["copy-code","invite-live"]){
   const btn=document.getElementById(id);
   let timer;
