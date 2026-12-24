@@ -8,6 +8,15 @@
 (function () {
   const KEY = "herochess.net.url";
   const CLOUD_SERVER = "wss://grid-battle-online.2954313801.workers.dev";
+  const directOrigin=CLOUD_SERVER.replace("wss:","https:");
+  const direct=location.origin===directOrigin;
+  let lastFailure="";
+  function updateDirect(code){
+    const link=window.document?.getElementById("direct-play");
+    if(!link)return;
+    link.hidden=direct||!cloud();
+    link.href=directOrigin+"/play/"+(/^[A-Z2-9]{8}$/.test(code)?"?room="+code:"");
+  }
   function defaultUrl() {
     const isLocal = /^(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)$/.test(location.hostname || "");
     // 只有「HTTPS 公网页面」才使用独立的云隧道服务器；
@@ -81,13 +90,22 @@
       const timeout=setTimeout(()=>abort.abort(),10500);
       try{
         const res=await fetch(url.replace(/^wss:/,"https:"),{method:"POST",headers:{"Content-Type":"text/plain"},body:JSON.stringify({...msg,token:pending.token,rev}),signal:abort.signal,credentials:"omit",redirect:"error"});
-        if(!res.ok)throw Error();
+        if(!res.ok){lastFailure="服务器返回 HTTP "+res.status;throw Error()}
         const answer=await res.json();
         if(NET._ws!==socket)return;
         if(answer.rev!=null)rev=answer.rev;
-        socket.onmessage({data:JSON.stringify(answer)});
-      }catch{
-        if(NET._ws===socket)socket.onclose({code:1006});
+        try{socket.onmessage({data:JSON.stringify(answer)})}
+        catch(err){
+          console.error("Room update failed",err);
+          if(socket===NET._ws){resetRoom();window.onNetError?.("已收到房间数据，但页面处理失败，请刷新游戏。")}
+        }
+      }catch(err){
+        if(NET._ws===socket){
+          if(err.name==="AbortError")lastFailure="HTTPS 请求超时";
+          else if(err.name==="SyntaxError")lastFailure="云服返回的内容无法识别";
+          else if(!lastFailure)lastFailure="浏览器未能完成 HTTPS 请求";
+          socket.onclose({code:1006});
+        }
       }finally{
         clearTimeout(timeout);busy=false;
         if(socket===NET._ws)timer=setTimeout(run,queue.length?0:window.document?.hidden?10000:1800);
@@ -114,6 +132,8 @@
     if(!/^[A-Z2-9]{8}$/.test(code))return window.onNetError?.("请输入正确的 8 位房间号");
     if(pending&&!NET.code&&(create||pending.code===code))return;
     resetRoom();
+    lastFailure="";
+    updateDirect(create?"":code);
     let token;
     try{if(!create)token=sessionStorage.getItem(sessionKey(code))}catch{}
     let claim=Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,"0")).join("");
@@ -127,7 +147,9 @@
     clearTimeout(retry);
     const url=SERVER_URL+"/"+pending.code;
     let ws;
-    try{ws=(window.document?.getElementById("prefer-http")?.checked || (NET.code?attempt>1:attempt%2))?httpTransport(url):new WebSocket(url)}
+    const preferHttp=window.document?.getElementById("prefer-http")?.checked;
+    const useHttp=preferHttp||(direct?attempt%2===0:(NET.code?attempt>1:attempt%2));
+    try{ws=useHttp?httpTransport(url):new WebSocket(url)}
     catch{ws=httpTransport(url)}
     NET._ws=ws;
     if(ws.http||attempt)feedback("房间 "+pending.code+(ws.http?" · 正在尝试 HTTPS 备用连接…":" · 正在重新连接…"));
@@ -164,7 +186,11 @@
       notifyStatus();
       if(e.code===4001||e.code===4004){resetRoom();window.onNetError?.(e.code===4001?"房间已在其他页面打开":"房间已过期");return}
       if(!pending)return;
-      if(!NET.code&&attempt>=3){resetRoom();window.onNetError?.("无法连接房间服务器（未收到云服响应）。请用系统浏览器打开或切换网络后重试。");return}
+      if(!NET.code&&attempt>=3){
+        const reason=lastFailure||"连接超时";
+        resetRoom();
+        window.onNetError?.(reason+"。"+(direct?"请换用系统浏览器或其他网络重试。":"请尝试下方直连入口。"));return;
+      }
       const delay=Math.min(12000,350*2**Math.min(attempt++,6));
       retry=setTimeout(openCloud,delay);
     };
@@ -284,4 +310,9 @@
   // 页面加载后尝试连接（连不上也不影响离线游玩）
   NET.connect();
   window.NET = NET;
+  const input=window.document?.getElementById("room-input");
+  if(input){
+    input.addEventListener("input",()=>updateDirect(input.value.trim().toUpperCase()));
+    updateDirect("");
+  }
 })();
