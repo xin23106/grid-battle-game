@@ -2190,9 +2190,14 @@ function dirName(dir) {
 
 /* 统计某格在四个正交方向上的“夹击方向数”：
  *   每有一名相邻敌人 → +1
- *   每有一侧紧贴棋盘边界（墙）→ +1
+ *   每有一侧紧贴棋盘边界、石柱或雪峰→ +1
  * 直角相邻（如 左+上）、斜对角不额外限制；同方向的队友/空格不计。
  * 返回 { enemy, wall, total }。 */
+document.querySelectorAll(".rules li").forEach(item => {
+  if (item.textContent.startsWith("夹击（")) {
+    item.append(" 石柱和霜月雪峰按墙计算，阿修罗掉落的剑不计入夹击。");
+  }
+});
 function flankCountAt(r, c) {
   const u = board[r][c];
   if (!isUnit(u) || isMirror(u) || u.neutralNoFlank) return { enemy: 0, wall: 0, total: 0 };
@@ -2203,12 +2208,12 @@ function flankCountAt(r, c) {
   for (const [dr, dc] of DIRS) {
     const nr = r + dr;
     const nc = c + dc;
-    if (!inBounds(nr, nc)) {
-      wall++; // 棋盘边界（墙）算 1 个夹击方向
+    if (!inBounds(nr, nc) || board[nr][nc]?.pillar) {
+      wall++; // 棋盘边界、石柱和雪峰各算 1 个夹击方向
       continue;
     }
     const t = unitAt(nr, nc);
-    if (t && !isMirror(t) && !t.neutralNoFlank && t.player !== f && !seen.has(t.uid)) { seen.add(t.uid); enemy++; } // 同一 2×2 实体只算一个夹击方向
+    if (t && !t.sword && !isMirror(t) && !t.neutralNoFlank && t.player !== f && !seen.has(t.uid)) { seen.add(t.uid); enemy++; } // 同一 2×2 实体只算一个夹击方向
   }
   return { enemy, wall, total: enemy + wall };
 }
@@ -8910,7 +8915,7 @@ function buildPillarObj(p) {
   const el = document.createElement("div");
   el.className = "pillar-obj";
   if (p.scenePillar) {
-    el.title = "霜月雪峰 · 永久地形，阻挡移动、突进、传送和推击";
+    el.title = "霜月雪峰 · 永久墙体，可形成夹击，阻挡移动、突进、传送和推击";
     el.setAttribute("role","img");
     el.setAttribute("aria-label",el.title);
     el.style.cssText = "animation:none;z-index:1;border-radius:8px;background:linear-gradient(165deg,#426b9166,#142849bb)";
@@ -8940,7 +8945,7 @@ function buildPillarObj(p) {
   turns.className = "pillar-turns";
   turns.textContent = String(Math.max(0, p.turns || 0));
   el.appendChild(turns);
-  el.title = "临时石柱：阻挡移动 / 突进 / 传送 / 推击，剩余 " + Math.max(0, p.turns || 0) + " 个完整回合";
+  el.title = "临时石柱：可形成夹击，阻挡移动 / 突进 / 传送 / 推击，剩余 " + Math.max(0, p.turns || 0) + " 个完整回合";
   return el;
 }
 
@@ -10600,7 +10605,7 @@ function flankHypo(r, c, player) {
   for (const [dr, dc] of DIRS) {
     const nr = r + dr;
     const nc = c + dc;
-    if (!inBounds(nr, nc)) { wall++; continue; }
+    if (!inBounds(nr, nc) || board[nr][nc]?.pillar) { wall++; continue; }
     const t = board[nr][nc];
     if (isUnit(t) && t.player !== player && !hiddenFrom(t, player)) enemy++;
   }
