@@ -2655,7 +2655,8 @@ function handlePlacement(r, c) {
     if (currentPlayer === 1) {
       currentPlayer = 2;
       toPlace = SOLDIERS_PER_PLAYER;
-      historyBase = history.length; // 布阵阶段：换人后不能悔到对方布阵
+      history.length = 0; // 布阵换人后不能撤销对方的布阵
+      historyBase = 0;
       wildcardMode = false; pendingWildcard = false;
       pendingHero = firstAvailableHero(2);
     } else {
@@ -2698,7 +2699,9 @@ function clearSelection() {
 function beginTurn() {
   turnSerial += 1;
   const isExtraTurn = !!turnFxExtra; // 行军令额外回合：不按真实自身回合结算鸦天狗
-  historyBase = history.length; // 本回合的悔棋下界：不能回退到上一回合
+  // 旧回合不可撤销。清空旧快照，避免达到 40 条上限后下界一直卡在 40。
+  history.length = 0;
+  historyBase = 0;
   undoLocked = false; // 新回合重置龙魂悔棋锁
   // 时间行者：破空的延迟爆发在自身下一回合开始时触发
   processTimeAnchorsStart(currentPlayer);
@@ -2861,7 +2864,6 @@ function endTurn() {
     render();
     return;
   }
-  pushHistory();
   endTurnOnce();
   settleStuckTurns();
 }
