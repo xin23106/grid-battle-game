@@ -2464,6 +2464,7 @@ function undoStep() {
 }
 
 function init() {
+  pickedTalisman = null;
   if (window.BoardScenes) window.BoardScenes.next();
   board = [];
   clearVisualFx();
@@ -8490,8 +8491,7 @@ function useTalismanEffect(id, tr, tc, choiceId, divineChoice) {
     addLog("🌈 使用全能锦囊，转化为【" + t.name + "】。");
     omniPendingChoice = null;
   }
-  talismanUsed[player] = true;                     // 使用后消耗
-  if (window.BattlefieldScenes) window.BattlefieldScenes.afterTalismanUse(player);
+  consumeHeldCard(player, id);
   // 锦囊演出：卡牌飞向目标 → 展开 → 专属效果（纯视觉，状态已在上面结算完成）
   let tzPlayed = false;
   try {
@@ -10067,11 +10067,73 @@ function renderDetailCard() {
   dcStatusEl.textContent = st.length ? "当前状态：" + st.join(" · ") : "当前状态：无";
 }
 
+let pickedTalisman = null;
+function heldCards(side) {
+  const first = talisman[side];
+  if (!first || talismanUsed[side]) return [first];
+  return [first, ...(window.BattlefieldScenes?.getState()?.bonusTalismans?.[side] || [])];
+}
+function heldIndex(side, hand) {
+  return pickedTalisman?.side === side && pickedTalisman.key === hand.join("|")
+    ? pickedTalisman.index : 0;
+}
+function consumeHeldCard(side, id) {
+  pickedTalisman = null;
+  const scene = window.BattlefieldScenes?.getState();
+  const queue = scene?.bonusTalismans?.[side];
+  if (!queue?.length) { talismanUsed[side] = true; return; }
+  if (id === talisman[side]) talisman[side] = queue.shift();
+  else {
+    const index = queue.indexOf(id);
+    if (index < 0) return;
+    queue.splice(index, 1);
+  }
+  window.BattlefieldScenes.importState(scene);
+}
+function showHeldCards(side, hand, selected) {
+  let row = document.getElementById("tz-hand");
+  if (hand.length < 2 || phase !== "battle") { row?.remove(); return; }
+  if (!row) {
+    row = document.createElement("div");
+    row.id = "tz-hand";
+    row.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;position:relative;z-index:1";
+    talismanCardEl.querySelector(".tz-body").before(row);
+  }
+  const locked = side !== currentPlayer || (gameMode === "ai" && side === aiPlayer);
+  const key = hand.join("|");
+  const signature = [side,key,selected,locked].join(":");
+  if (row.dataset.signature === signature) return;
+  row.dataset.signature = signature;
+  row.textContent = "";
+  hand.forEach((id,index) => {
+    const def = getTalismanById(id);
+    const active = selected === index;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.disabled = locked;
+    btn.setAttribute("aria-pressed", String(active));
+    btn.textContent = def.icon + " " + def.name;
+    btn.title = def.desc;
+    btn.style.cssText = "flex:1 1 85px;min-height:42px;padding:6px 4px;border-radius:8px;font-size:13px;font-weight:bold;border:1px solid #90754b;" +
+      (active ? "background:#ffdd91;color:#30200d" : "background:#162036;color:#f5deb4");
+    btn.onclick = () => {
+      if (locked || active || side !== currentPlayer || heldCards(side).join("|") !== key) return;
+      clearSelection();
+      omniPendingChoice = null;
+      pickedTalisman = {side,key,index};
+      render();
+    };
+    row.appendChild(btn);
+  });
+}
 function updateTalismanUI() {
   if (!talismanCardEl) return;
   // 联机：面板始终显示【本人】的锦囊（对手玩家的锦囊对本人不可见，服务端也不会下发）
   const cardSide = gameMode === "online" ? mySide() : currentPlayer;
-  const id = talisman[cardSide];
+  const hand = heldCards(cardSide);
+  const selected = heldIndex(cardSide, hand);
+  showHeldCards(cardSide, hand, selected);
+  const id = hand[selected];
   const t = id ? getTalismanById(id) : null;
   const isAI = gameMode === "ai" && currentPlayer === aiPlayer;
   const CAT = { assault: "atk", revive: "life", march: "march", refresh: "arcane", guard: "guard", heal: "life", divine: "divine", omni: "omni" };
@@ -10111,7 +10173,7 @@ function updateTalismanUI() {
     talismanBtn.textContent = "（AI 的锦囊）";
     return;
   }
-  if (talismanMode === id) {
+  if (talismanMode) {
     talismanBtn.disabled = false;
     talismanBtn.textContent = "✖ 取消选择目标";
     return;
@@ -12420,7 +12482,8 @@ talismanBtn.addEventListener("click", () => {
     render();
     return;
   }
-  startTalismanUse(talisman[currentPlayer]);
+  const hand = heldCards(currentPlayer);
+  startTalismanUse(hand[heldIndex(currentPlayer, hand)]);
 });
 if (detailCloseEl) detailCloseEl.addEventListener("click", () => hideUnitDetail());
 skipBtn.addEventListener("click", () => {
