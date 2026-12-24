@@ -136,7 +136,7 @@ module.exports = [
     extraSkills: [
       { name: "亡灵军团", type: "undeadarmy", uses: 1, free: false },
     ] },
-  { id: "timewalker", name: "时间行者", hp: 5, sfx: "time",
+  { id: "timewalker", name: "时间行者", hp: 5, passive:{type:"passive",name:"时锚不灭",desc:"自己的时空锚点存在期间，时间行者受到伤害或失去生命时最低保留 1 点生命，可反复触发。当前生命不足 1 点时维持原值。锚点消失时保护立即结束，不会补扣伤害。"}, sfx: "time",
     skill: { name: "裂空斩", type: "riftslash", uses: 1, damage: 1.5, stopTurns: 1 },
     extraSkills: [
       { name: "破空", type: "voidstep", uses: 1, damage: 2, radius: 1 },

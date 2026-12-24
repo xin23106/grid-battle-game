@@ -232,6 +232,12 @@ function removeCrossesForDeadS(s, deadUid) {
 }
 
 /* ============================ 时间行者：锚点 / 时间停止 ============================ */
+function anchorLossS(s, u, amount) {
+  if(amount<=0 || amount<=u.hp-1 || u.heroId!=="timewalker" || !timeAnchorForS(s, u))return amount;
+  const loss=Math.max(0,u.hp-1);
+  slog(s,"⏳ "+uname(s,u)+" 触发【时锚不灭】，保留 "+(u.hp-loss)+" 点生命");
+  return loss;
+}
 function timeAnchorForS(s, u) {
   return u ? (s.timeAnchors || []).find((a) => a.uid === u.uid) || null : null;
 }
@@ -2191,6 +2197,7 @@ function applyDamage(s, target, amount, source, opts) {
     dmg = Math.max(0, target.hp - 1);
     slog(s, "👹 鬼雄：" + uname(s, target) + " 生命锁定为 1，并对九宫格内敌人反击 2 点");
   }
+  dmg = anchorLossS(s, target, dmg);
   const hpBeforeSoul = target.hp;
   if(target.heroId==="trickster")cardsS(s).record(target,dmg,source);
   if (dmg > 0) { target.hp -= dmg; slog(s, uname(s, target) + " 受到 " + dmg + " 点伤害（余 " + target.hp + "）"); }
@@ -2290,7 +2297,7 @@ function handleUnitDeathS(s, target, source, pos) {
 function payHpCostS(s, u, amount, reason) {
   if (!u) return false;
   // 金属狂潮期间：技能的生命代价同样减半
-  const cost = u.metalTide > 0 ? amount * 0.5 : amount;
+  const cost = anchorLossS(s, u, u.metalTide > 0 ? amount * 0.5 : amount);
   u.hp -= cost;
   slog(s, "💢 " + uname(s, u) + " 失去 " + cost + " 点生命值（" + (reason || "技能代价") + (cost !== amount ? "·金属狂潮减半" : "") + "）");
   const p = findPos(s, u);
@@ -3734,7 +3741,7 @@ function applyAction(state, player, action) {
       slog(s, "🔗 " + uname(s, u) + " 对 " + uname(s, t) + " 施加【灵魂烙印】（2 回合，攻击 -0.5）");
     } else if (sk.type === "soulclear") {
       if (!isUnit(t) || t.player === player || isMirrorS(t) || !(t.soulDebt > 0)) return err("灵魂清算：目标没有灵魂债务");
-      const debt = Math.min(3, t.soulDebt || 0);
+      const debt = anchorLossS(s, t, Math.min(3, t.soulDebt || 0));
       const actual = Math.min(debt, Math.max(0, t.hp));
       t.soulDebt = 0;
       cardsS(s).record(t,debt,u);
