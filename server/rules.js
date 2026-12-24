@@ -458,7 +458,8 @@ function skillUsesLeft(s, u, idx) {
   if (sk.uses == null) return 9999;
   if (u && u.divineSkill && sk === u.divineSkill) return u.divineUses != null ? u.divineUses : sk.uses;
   if (u && u.copiedSkill && sk === u.copiedSkill) return u.copiedUses != null ? u.copiedUses : sk.uses;
-  if (skills.length === 1) return u.usesLeft;
+  // A lone native skill keeps its counter when a divine or copied skill is appended.
+  if (idx === 0 && heroSkills(heroDef(u.heroId)).length === 1 && u.usesLeft != null) return u.usesLeft;
   return u.usesArr && u.usesArr[idx] != null ? u.usesArr[idx] : sk.uses;
 }
 function skillUsedThisTurnS(s, u, idx) {
@@ -474,7 +475,7 @@ function setSkillUses(s, u, idx, v) {
   }
   if (sk0 && u && u.divineSkill && sk0 === u.divineSkill) { u.divineUses = v; return; }
   if (sk0 && u && u.copiedSkill && sk0 === u.copiedSkill) { u.copiedUses = v; return; }
-  if (skills.length === 1) { u.usesLeft = v; return; }
+  
   u.usesArr = u.usesArr || [];
   u.usesArr[idx] = v;
   if (idx === 0) u.usesLeft = v; // 兼容：主技能次数镜像
@@ -1549,7 +1550,7 @@ function setupBattleSceneS(s) {
   } else if(s.sceneId==="frost") {
     sceneSampleS(sceneEmptyCellsS(s,(r,c)=>c<3),2).forEach(p=>{s.board[p.r][p.c]={pillar:true,uid:s.unitSeq++,owner:1,turns:999,scenePillar:true};});
     sceneSampleS(sceneEmptyCellsS(s,(r,c)=>c>=3),2).forEach(p=>{s.board[p.r][p.c]={pillar:true,uid:s.unitSeq++,owner:2,turns:999,scenePillar:true};});
-    slog(s,"❄ 霜月雪原：双方半场各升起 2 根永久冰霜石柱");
+    slog(s,"❄ 霜月雪原：双方半场各升起 2 座永久雪峰");
   } else if(s.sceneId==="nether") {
     const a=sceneEmptyCellsS(s).sort((x,y)=>(x.r+x.c)-(y.r+y.c))[0];
     const b=sceneEmptyCellsS(s).sort((x,y)=>(y.r+y.c)-(x.r+x.c))[0];
