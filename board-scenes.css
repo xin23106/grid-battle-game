@@ -166,3 +166,51 @@
   .board-wrap::after { inset: 22px 13px 50px; }
   .scene-announcer { min-width: 145px; padding-inline: 18px; font-size: 13px; }
 }
+
+/* Painted terrain atlas. Keep movement, combat and selection layers above the ground. */
+.board-wrap[data-scene=starfall]{--land:1% 1%;--realm:"星渊遗迹";--metal:#9cc9ff}
+.board-wrap[data-scene=ember]{--land:99% 1%;--realm:"熔火圣殿";--metal:#ffbd72}
+.board-wrap[data-scene=frost]{--land:1% 99%;--realm:"霜月雪原";--metal:#cef7ff}
+.board-wrap[data-scene=nether]{--land:99% 99%;--realm:"幽冥战场";--metal:#83e9bf}
+.board-wrap[data-scene]{
+ --ground:url("realm-atlas.webp");
+ background:linear-gradient(160deg,#070d19b3,#050a12ed),var(--ground) var(--land)/204% 204% no-repeat,var(--scene-panel);
+ border:1px solid color-mix(in srgb,var(--metal) 57%,#23202b);
+ box-shadow:0 12px 34px #0009,inset 0 0 0 3px #090e17,inset 0 0 0 4px color-mix(in srgb,var(--metal) 30%,transparent);
+ border-radius:12px;
+}
+.board-wrap[data-scene]::before,.board-wrap[data-scene]::after{content:none}
+.board-wrap[data-scene] .board{
+ margin:0;padding:0;gap:clamp(3px,.35vw,6px);
+ background:radial-gradient(ellipse,#04091915 35%,#03081844 100%),var(--ground) var(--land)/204% 204% no-repeat,#132132;
+ border-radius:6px;box-shadow:0 0 0 1px #000,0 0 0 2px color-mix(in srgb,var(--metal) 57%,transparent),0 0 0 4px #030917,0 5px 15px #0008;
+}
+.board-wrap[data-scene] .board::before{background:linear-gradient(transparent,#f6d799 9% 91%,transparent);box-shadow:0 0 3px #141016}
+.board-wrap .territory-p1{--army:92,175,255}
+.board-wrap .territory-p2{--army:255,125,127}
+.board-wrap[data-scene] .board .cell:is(.territory-p1,.territory-p2){
+ background-color:rgba(var(--army),.09);
+ background-image:linear-gradient(145deg,rgba(var(--army),.11),transparent 48%,#02061729);
+ border:1px solid rgba(var(--army),.48);border-radius:5px;
+ backdrop-filter:none;
+}
+.board-wrap[data-scene] .cell:where(:not(.dash-path,.tz-target,.scene-meteor-cell,.sword-cell)){
+ box-shadow:inset 0 1px #ffffff24,inset 0 -2px 0 #0006,inset 0 0 12px #0107185e,0 1px 3px #000c;
+}
+.board-wrap[data-scene] .board .cell.selectable:hover{border-color:#fff2b8;background-color:#fff3b52e}
+.board-wrap[data-scene] .board .cell:nth-child(6n+1){border-left:2px solid #77c6ff}
+.board-wrap[data-scene] .board .cell:nth-child(6n){border-right:2px solid #ff9395}
+.board-wrap[data-scene] .scene-rule-badge{top:9px;padding:3px 10px;border-radius:4px;background:#090f1eda;border-color:#ffffff29;box-shadow:none}
+.board-wrap[data-scene] .scene-rule-badge b{font-size:0;color:var(--metal)}
+.board-wrap[data-scene] .scene-rule-badge b::before{content:var(--realm);font:700 12px/1.2 serif;letter-spacing:2px}
+.board-wrap[data-scene] .scene-rule-badge small{color:#c8d3e3;font-size:10px}
+.board-wrap[data-scene] .scene-lava{
+ inset:3px;border-radius:4px;border:1px solid #ffd573;
+ background:linear-gradient(135deg,#ffac2440,#fc420048),var(--ground) 65% 34%/510% 510%,#fa4700;
+ box-shadow:inset 0 0 10px #ff6600,0 0 5px #ff770080;
+}
+.board-wrap[data-scene] .scene-lava::after{content:"−0.5";position:absolute;left:50%;bottom:5%;transform:translateX(-50%);font:bold clamp(9px,1vw,13px) sans-serif;color:#fff1b3;background:#4e1107dc;padding:1px 4px;border-radius:3px}
+.board-wrap[data-scene] .scene-meteor small{background:#461604;padding:1px 4px;border-radius:3px}
+.board-wrap[data-scene] .scene-announcer{border-radius:3px;border-width:1px 0;color:var(--metal);font-family:serif}
+@media(max-width:720px){.board-wrap[data-scene] .scene-rule-badge{top:6px;padding:2px 5px}.board-wrap[data-scene] .scene-rule-badge b::before{font-size:11px}}
+@media(max-width:390px){.board-wrap[data-scene] .scene-rule-badge small{display:none}}
