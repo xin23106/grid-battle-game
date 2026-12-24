@@ -5,7 +5,7 @@ const origin="https://xin23106.github.io";
 export default {
   async fetch(req,env){
     const url=new URL(req.url);
-    if(url.pathname==="/health") return Response.json({service:"grid-battle",version:2},{headers:{"Access-Control-Allow-Origin":origin,"Cache-Control":"no-store"}});
+    if(url.pathname==="/health") return Response.json({service:"grid-battle",version:3},{headers:{"Access-Control-Allow-Origin":origin,"Cache-Control":"no-store"}});
     if(req.headers.get("Origin")!==origin) return new Response("Forbidden",{status:403});
     const post=req.method==="POST" && req.headers.get("Content-Type")?.startsWith("text/plain");
     if((!post && req.headers.get("Upgrade")?.toLowerCase()!=="websocket") || !/^\/[A-Z2-9]{8}$/.test(url.pathname))return new Response("Room required",{status:400});
@@ -125,10 +125,16 @@ export class BattleRoom{
     if(!room)return fail("房间已过期",true);
     if(m.type==="state?")return send(ws,{type:"state",state:view(room.state,player)});
     if(m.type==="ready"){
-      if(room.state.phase==="battle")return;
+      if(room.state.phase!=="over" || room.ready[player])return;
       room.ready[player]=true;
       if(room.ready[1]&&room.ready[2]&&room.state.phase==="over"){
-        room.state=createState();room.ready={1:false,2:false};
+        const previous=room.state.sceneId;
+        room.state=createState();
+        if(room.state.sceneId===previous){
+          const choices=["starfall","ember","frost","nether"].filter(id=>id!==previous);
+          room.state.sceneId=room.state.sceneState.id=choices[Math.floor(Math.random()*choices.length)];
+        }
+        room.ready={1:false,2:false};
         await this.save(room);this.broadcast(room,"start");return;
       }
       await this.save(room);this.broadcast(room,"peer");return;
