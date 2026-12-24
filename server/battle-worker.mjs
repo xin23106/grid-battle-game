@@ -5,9 +5,10 @@ const origin="https://xin23106.github.io";
 export default {
   async fetch(req,env){
     const url=new URL(req.url);
-    if(url.pathname==="/health") return Response.json({service:"grid-battle",version:1},{headers:{"Access-Control-Allow-Origin":origin,"Cache-Control":"no-store"}});
+    if(url.pathname==="/health") return Response.json({service:"grid-battle",version:2},{headers:{"Access-Control-Allow-Origin":origin,"Cache-Control":"no-store"}});
     if(req.headers.get("Origin")!==origin) return new Response("Forbidden",{status:403});
-    if(req.headers.get("Upgrade")?.toLowerCase()!=="websocket" || !/^\/[A-Z2-9]{8}$/.test(url.pathname))return new Response("Room required",{status:400});
+    const post=req.method==="POST" && req.headers.get("Content-Type")?.startsWith("text/plain");
+    if((!post && req.headers.get("Upgrade")?.toLowerCase()!=="websocket") || !/^\/[A-Z2-9]{8}$/.test(url.pathname))return new Response("Room required",{status:400});
     return env.ROOMS.get(env.ROOMS.idFromName(url.pathname)).fetch(req);
   }
 };
@@ -32,8 +33,43 @@ function view(s,p){
 }
 const send=(ws,o)=>{try{ws.send(JSON.stringify(o))}catch{}};
 export class BattleRoom{
-  constructor(ctx){this.ctx=ctx}
+  constructor(ctx){this.ctx=ctx;this.lastPoll={}}
+  count(){
+    const seats=new Set(this.peers().map(w=>w.deserializeAttachment().player));
+    for(const p of [1,2])if(this.lastPoll[p]>Date.now()-13000)seats.add(p);
+    return seats.size;
+  }
+  async poll(req){
+    const reply=msg=>Response.json(msg,{headers:{"Access-Control-Allow-Origin":origin,"Cache-Control":"no-store"}});
+    const raw=await req.text();
+    if(raw.length>4096)return reply({type:"error",message:"消息过长",terminal:true});
+    let m;try{m=JSON.parse(raw)}catch{}
+    if(!m||typeof m.type!=="string")return reply({type:"error",message:"无效请求",terminal:true});
+    const code=new URL(req.url).pathname.slice(1);
+    if(["create","join","resume"].includes(m.type)){
+      let answer;
+      const socket={deserializeAttachment:()=>({code}),serializeAttachment:({player})=>{this.lastPoll[player]=Date.now()},send:data=>{answer=JSON.parse(data)}};
+      await this.webSocketMessage(socket,raw);
+      return reply(answer);
+    }
+    const room=await this.ctx.storage.get("room");
+    const player=[1,2].find(i=>m.token&&room?.tokens[i]===m.token);
+    if(!player||room.expiry<=Date.now())return reply({type:"error",terminal:true,message:"房间已过期或席位无效"});
+    if(this.peers().some(ws=>ws.deserializeAttachment().player===player))return reply({type:"error",terminal:true,message:"房间已在其他页面打开"});
+    const returning=!(this.lastPoll[player]>Date.now()-13000);
+    this.lastPoll[player]=Date.now();
+    if(returning)this.broadcast(room,"peer");
+    if(m.type!=="poll"){
+      let error;
+      const socket={deserializeAttachment:()=>({code,player}),send:data=>{error=JSON.parse(data)}};
+      await this.handle(socket,m,room,player,code);
+      if(error)return reply(error);
+    }
+    const rev=room.revision||0;
+    return reply({type:m.rev===rev?"peer":"state",rev,players:this.count(),ready:room.ready,state:m.rev===rev?undefined:view(room.state,player)});
+  }
   fetch(req){
+    if(req.method==="POST")return this.poll(req);
     if(this.ctx.getWebSockets().length>=10)return new Response("Busy",{status:429});
     const [client,socket]=Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(socket);
@@ -45,7 +81,7 @@ export class BattleRoom{
     const peers=this.peers();
     for(const ws of peers){
       const {player}=ws.deserializeAttachment();
-      send(ws,{type,players:peers.length,ready:room.ready,code:room.code,player,state:type==="peer"?undefined:view(room.state,player)});
+      send(ws,{type,players:this.count(),ready:room.ready,code:room.code,player,state:type==="peer"?undefined:view(room.state,player)});
     }
   }
   async webSocketMessage(ws,raw){
@@ -54,28 +90,36 @@ export class BattleRoom{
     let m;try{m=JSON.parse(raw)}catch{return fail("消息格式错误")}
     if(!m||typeof m.type!=="string")return fail("消息格式错误");
     const {code,player}=ws.deserializeAttachment();
+    if(player&&m.type==="ping")return send(ws,{type:"pong",players:this.count()});
     const store=this.ctx.storage;
     let room=await store.get("room");
     if(room&&room.expiry<=Date.now())return fail("房间已过期，请重新创建",true);
+    return this.handle(ws,m,room,player,code);
+  }
+  async handle(ws,m,room,player,code){
+    const fail=(message,terminal=false)=>send(ws,{type:"error",message,terminal});
     if(!player){
       if(!["create","join","resume"].includes(m.type))return fail("请先加入房间",true);
       if(m.type==="create"){
-        if(room)return fail("房间号重复，请重新创建",true);
-        room={code,state:createState(),tokens:{},ready:{1:false,2:false}};
+        if(room && (!m.claim||room.claims?.[1]!==m.claim))return fail("房间号重复，请重新创建",true);
+        room ||= {code,state:createState(),tokens:{},ready:{1:false,2:false}};
       }
       if(!room)return fail("房间不存在或已过期",true);
       let p=m.type==="create"?1:2;
-      if(m.type==="resume"){
-        p=[1,2].find(i=>m.token&&room.tokens[i]===m.token);
+      const claim=typeof m.claim==="string"&&/^[0-9a-f]{32}$/.test(m.claim)?m.claim:null;
+      const repeat=m.type!=="resume"&&claim&&room.claims?.[p]===claim;
+      if(m.type==="resume"||repeat){
+        if(!repeat)p=[1,2].find(i=>m.token&&room.tokens[i]===m.token);
         if(!p)return fail("无法恢复该席位",true);
         for(const old of this.peers())if(old.deserializeAttachment().player===p){
           old.serializeAttachment({code});old.close(4001,"Replaced");
         }
       }else if(room.tokens[p])return fail("房间已满",true);
+      if(claim&&m.type!=="resume"){room.claims ||= {};room.claims[p]=claim}
       room.tokens[p] ||= crypto.randomUUID();
       ws.serializeAttachment({code,player:p});
       await this.save(room);
-      send(ws,{type:"joined",code,player:p,token:room.tokens[p],players:this.peers().length,ready:room.ready,state:view(room.state,p)});
+      send(ws,{type:"joined",code,player:p,token:room.tokens[p],players:this.count(),ready:room.ready,state:view(room.state,p)});
       this.broadcast(room,"peer");return;
     }
     if(!room)return fail("房间已过期",true);
@@ -99,6 +143,7 @@ export class BattleRoom{
     this.broadcast(room,"state");
   }
   async save(room){
+    room.revision=(room.revision||0)+1;
     room.expiry=Date.now()+TTL;
     await this.ctx.storage.put("room",room);
     if(!await this.ctx.storage.getAlarm())await this.ctx.storage.setAlarm(room.expiry);
