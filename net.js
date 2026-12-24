@@ -55,7 +55,45 @@
   const cloud = () => SERVER_URL === CLOUD_SERVER;
   const sessionKey = code => "grid.seat." + SERVER_URL + "/" + code;
   let handshake, retry, attempt=0, pending=null, heartbeat, deadline;
-  function stopTimers(){clearTimeout(heartbeat);clearTimeout(deadline)}
+  let nextHttp=null, stableTimer, actionTimer, recoveryButton;
+  const lastSeat="grid.lastSeat."+CLOUD_SERVER;
+  function recentSeat(){
+    try{
+      const x=JSON.parse(localStorage.getItem(lastSeat));
+      if(x && x.until>Date.now() && /^[A-Z2-9]{8}$/.test(x.code) && typeof x.token==="string")return x;
+      if(x)localStorage.removeItem(lastSeat);
+    }catch{}
+    return null;
+  }
+  function refreshRecovery(){
+    if(!recoveryButton)return;
+    const x=recentSeat();
+    recoveryButton.hidden=!cloud()||!x||!!pending;
+    recoveryButton.style.display=recoveryButton.hidden?"none":"block";
+    if(x)recoveryButton.textContent="恢复上次对局 · "+x.code+" · 玩家 "+x.player;
+  }
+  function rememberSeat(msg){
+    try{sessionStorage.setItem(sessionKey(msg.code),msg.token)}catch{}
+    try{localStorage.setItem(lastSeat,JSON.stringify({code:msg.code,token:msg.token,player:msg.player,until:Date.now()+86400000}))}catch{}
+  }
+  function invalidateSeat(){
+    if(!pending?.token)return;
+    try{
+      const key=sessionKey(pending.code);
+      if(sessionStorage.getItem(key)===pending.token)sessionStorage.removeItem(key);
+    }catch{}
+    try{if(recentSeat()?.token===pending.token)localStorage.removeItem(lastSeat)}catch{}
+  }
+  function stopTimers(){clearTimeout(heartbeat);clearTimeout(deadline);deadline=null}
+  function stopConnectionTimers(){
+    stopTimers();clearTimeout(stableTimer);clearTimeout(actionTimer);clearTimeout(handshake);
+  }
+  function watchAction(ws){
+    clearTimeout(actionTimer);
+    actionTimer=setTimeout(()=>{
+      if(ws===NET._ws && NET.connected)ws.onclose({code:1006});
+    },8500);
+  }
   function feedback(text){
     const el=window.document?.getElementById("online-status");
     if(el&&!NET.code)el.textContent=text;
@@ -66,17 +104,18 @@
     if(!ws)return openCloud();
     if(!NET.connected)return;
     if(ws.pollNow)return ws.pollNow();
+    if(deadline)return;
     stopTimers();
     deadline=setTimeout(()=>{if(ws===NET._ws)ws.onclose({code:1006})},8500);
     try{ws.send('{"type":"ping"}')}catch{ws.onclose({code:1006})}
   }
   function arm(){
     stopTimers();
-    if(window.document)heartbeat=setTimeout(probe,25000);
+    if(window.document)heartbeat=setTimeout(probe,15000);
   }
   // 单次发送操作。响应丢失时恢复服务器快照，绝不重复执行行动。
   function httpTransport(url){
-    let timer,abort,busy=false,rev=-1,queue=[];
+    let timer,abort,busy=false,rev=-1,queue=[],pollErrors=0;
     const socket={readyState:1,http:true,
       close(){this.readyState=3;clearTimeout(timer);abort?.abort();queue=[]},
       send(data){queue.push(JSON.parse(data));run()},
@@ -92,6 +131,8 @@
         const res=await fetch(url.replace(/^wss:/,"https:"),{method:"POST",headers:{"Content-Type":"text/plain"},body:JSON.stringify({...msg,token:pending.token,rev}),signal:abort.signal,credentials:"omit",redirect:"error"});
         if(!res.ok){lastFailure="服务器返回 HTTP "+res.status;throw Error()}
         const answer=await res.json();
+        if(!answer || !answer.type)throw new SyntaxError("Invalid room update");
+        pollErrors=0;
         if(NET._ws!==socket)return;
         if(answer.rev!=null)rev=answer.rev;
         try{socket.onmessage({data:JSON.stringify(answer)})}
@@ -101,6 +142,7 @@
         }
       }catch(err){
         if(NET._ws===socket){
+          if(msg.type==="poll" && ++pollErrors===1 && NET.connected)return;
           if(err.name==="AbortError")lastFailure="HTTPS 请求超时";
           else if(err.name==="SyntaxError")lastFailure="云服返回的内容无法识别";
           else if(!lastFailure)lastFailure="浏览器未能完成 HTTPS 请求";
@@ -108,7 +150,7 @@
         }
       }finally{
         clearTimeout(timeout);busy=false;
-        if(socket===NET._ws)timer=setTimeout(run,queue.length?0:window.document?.hidden?10000:1800);
+        if(socket===NET._ws)timer=setTimeout(run,queue.length?0:pollErrors?350:window.document?.hidden?8500:NET.players===2?1250:1800);
       }
     }
     setTimeout(()=>{if(socket===NET._ws)socket.onopen()},0);
@@ -116,8 +158,8 @@
   }
   function resetRoom(){
     clearTimeout(retry);
-    stopTimers();
-    clearTimeout(handshake);
+    stopConnectionTimers();
+    nextHttp=null;
     const old=NET._ws;
     NET._ws=null;
     if(old)old.close();
@@ -128,18 +170,19 @@
     attempt=0;
     notifyStatus();
   }
-  function enter(code,create){
+  function enter(code,create,savedToken){
     if(!/^[A-Z2-9]{8}$/.test(code))return window.onNetError?.("请输入正确的 8 位房间号");
     if(pending&&!NET.code&&(create||pending.code===code))return;
     resetRoom();
     lastFailure="";
     updateDirect(create?"":code);
-    let token;
-    try{if(!create)token=sessionStorage.getItem(sessionKey(code))}catch{}
+    let token=savedToken;
+    try{if(!create&&!token)token=sessionStorage.getItem(sessionKey(code))}catch{}
     let claim=Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,"0")).join("");
     const key=sessionKey(code)+".claim";
     try{claim=sessionStorage.getItem(key)||claim;sessionStorage.setItem(key,claim)}catch{}
     pending={code,type:create?"create":token?"resume":"join",token,claim:token?undefined:claim};
+    refreshRecovery();
     NET.connect();
   }
   function openCloud(){
@@ -148,24 +191,33 @@
     const url=SERVER_URL+"/"+pending.code;
     let ws;
     const preferHttp=window.document?.getElementById("prefer-http")?.checked;
-    const useHttp=preferHttp||(direct?attempt%2===0:(NET.code?attempt>1:attempt%2));
+    const useHttp=nextHttp ?? (preferHttp || direct);
+    nextHttp=null;
     try{ws=useHttp?httpTransport(url):new WebSocket(url)}
     catch{ws=httpTransport(url)}
     NET._ws=ws;
     if(ws.http||attempt)feedback("房间 "+pending.code+(ws.http?" · 正在尝试 HTTPS 备用连接…":" · 正在重新连接…"));
-    const timer=handshake=setTimeout(()=>{if(NET._ws===ws&&!NET.connected)ws.onclose({code:1006})},ws.http?12000:7000);
-    ws.onopen=()=>{if(ws===NET._ws)ws.send(JSON.stringify(pending))};
+    const timer=handshake=setTimeout(()=>{if(NET._ws===ws&&!NET.connected)ws.onclose({code:1006})},ws.http?12000:5000);
+    ws.onopen=()=>{
+      if(ws!==NET._ws)return;
+      try{ws.send(JSON.stringify(pending))}catch{ws.onclose({code:1006})}
+    };
     ws.onmessage=e=>{
       if(ws!==NET._ws)return;
-      const msg=JSON.parse(e.data);
+      let msg;
+      try{msg=JSON.parse(e.data);if(!msg?.type)throw Error()}
+      catch{ws.onclose({code:1006});return}
+      if(["state","start","error"].includes(msg.type))clearTimeout(actionTimer);
       if(msg.terminal){
-        try{sessionStorage.removeItem(sessionKey(pending.code))}catch{}
+        if(/过期|席位无效|无法恢复/.test(msg.message))invalidateSeat();
         resetRoom();window.onNetError?.(msg.message);return;
       }
       if(msg.type==="joined"){
-        clearTimeout(timer);attempt=0;
+        clearTimeout(timer);lastFailure="";
+        // A briefly successful handshake must not erase the failure history.
+        stableTimer=setTimeout(()=>{if(ws===NET._ws)attempt=0},20000);
         pending={type:"resume",code:msg.code,token:msg.token};
-        try{sessionStorage.setItem(sessionKey(msg.code),msg.token)}catch{}
+        rememberSeat(msg);
         NET.connected=NET.available=true;
       }
       if(msg.ready)NET.ready=msg.ready;
@@ -181,21 +233,27 @@
     ws.onclose=e=>{
       clearTimeout(timer);
       if(ws!==NET._ws)return;
-      stopTimers();NET.connected=NET.available=false;NET._ws=null;
+      stopConnectionTimers();nextHttp=!ws.http;NET.connected=NET.available=false;NET._ws=null;
       if(ws.readyState<2)ws.close();
       notifyStatus();
-      if(e.code===4001||e.code===4004){resetRoom();window.onNetError?.(e.code===4001?"房间已在其他页面打开":"房间已过期");return}
+      if(e.code===4001||e.code===4004){if(e.code===4004)invalidateSeat();resetRoom();window.onNetError?.(e.code===4001?"房间已在其他页面打开":"房间已过期");return}
       if(!pending)return;
       if(!NET.code&&attempt>=3){
         const reason=lastFailure||"连接超时";
         resetRoom();
         window.onNetError?.(reason+"。"+(direct?"请换用系统浏览器或其他网络重试。":"请尝试下方直连入口。"));return;
       }
-      const delay=Math.min(12000,350*2**Math.min(attempt++,6));
+      const delay=Math.min(6500,250*2**Math.min(attempt++,5))+Math.floor(Math.random()*180);
+      if(NET.code){
+        const badge=window.document?.getElementById("conn-badge");
+        if(badge)badge.textContent="房间 "+NET.code+" · 正在重连 · "+(nextHttp?"HTTPS":"实时线路")+" · 第 "+attempt+" 次";
+      }
       retry=setTimeout(openCloud,delay);
     };
   }
   window.addEventListener("online",probe);
+  window.navigator?.connection?.addEventListener?.("change",probe);
+  window.addEventListener("storage",e=>{if(e.key===lastSeat)refreshRecovery()});
   window.addEventListener("pageshow",probe);
   window.document?.addEventListener("visibilitychange",probe);
 
@@ -267,6 +325,12 @@
       if(cloud()&&(!this.connected||this._ws?.readyState!==1)){
         window.onNetError?.("正在重连，请稍后重新操作");return;
       }
+      if (cloud()) {
+        const ws=this._ws;
+        if(!ws.http && obj.type==="action")watchAction(ws);
+        try {ws.send(JSON.stringify(obj))} catch {ws.onclose({code:1006})}
+        return;
+      }
       if (this._ws && this._ws.readyState === 1) this._ws.send(JSON.stringify(obj));
       else { this._queue.push(obj); this.connect(); }
     },
@@ -304,12 +368,30 @@
   };
 
   function notifyStatus() {
+    refreshRecovery();
     if (window.onNetStatus) window.onNetStatus(NET);
   }
 
   // 页面加载后尝试连接（连不上也不影响离线游玩）
   NET.connect();
   window.NET = NET;
+  const createBtn=window.document?.getElementById("create-room");
+  if(createBtn && window.document.createElement){
+    recoveryButton=window.document.createElement("button");
+    recoveryButton.type="button";
+    recoveryButton.className="menu-mini";
+    recoveryButton.style.cssText="width:100%;margin:10px auto;color:#ffe2a4;min-height:42px";
+    recoveryButton.onclick=()=>{
+      const x=recentSeat();
+      if(!cloud()||!x||pending)return refreshRecovery();
+      const error=window.document.getElementById("room-error");
+      if(error)error.hidden=true;
+      enter(x.code,false,x.token);
+      feedback("正在恢复房间 "+x.code+" …");
+    };
+    createBtn.after(recoveryButton);
+    refreshRecovery();
+  }
   const input=window.document?.getElementById("room-input");
   if(input){
     input.addEventListener("input",()=>updateDirect(input.value.trim().toUpperCase()));
