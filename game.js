@@ -1,3 +1,12 @@
+{
+  const hero=HEROES.find(h=>h.id==="timewalker");
+  if(hero){
+    hero.passive={type:"passive",name:"时锚不灭",desc:"自己的时空锚点存在期间，时间行者受到伤害或失去生命时最低保留 1 点生命，可反复触发。当前生命不足 1 点时维持原值。锚点消失时保护立即结束，不会补扣伤害。"};
+    for(const sk of [hero.skill,...(hero.extraSkills||[])]){
+      sk.desc=sk.desc.replace("；若时间行者在回归前死亡，则不再回归","")+"锚点存在期间触发【时锚不灭】。";
+    }
+  }
+}
 if(!HEROES.some(h=>h.id==="trickster"))HEROES.push({ id:"trickster",name:"诡术师",icon:"🎭",hp:5,sfx:"magic",tag:"欺诈 · 反制",desc:"以假死诱敌，以纸牌收割。两项技能都不耗步，敌方只能看到受击结果。",
  passive:{type:"passive",name:"虚实",desc:"敌方看不到诡术师的剩余技能次数和反制状态。假死期间离开棋盘，敌方看到阵亡记录。"},
  skill:{name:"反",type:"trickReturn",uses:1,free:true,condition:"秘密开启，敌方回合结束后手动结算",desc:"不耗步。暗中记录敌方回合遭受的英雄伤害，下个己方回合再点一次，恢复实际损失并按攻击者分别返还伤害，含溢出伤害。环境伤害不计。致命一击可假死，原格被占则在最近空格复活，逾期未释放则阵亡。"},
@@ -1826,6 +1835,14 @@ function findUnitByUid(uid) {
   if (uid == null) return null;
   for (const u of unitsOf(1).concat(unitsOf(2))) if (u && u.uid === uid) return u;
   return null;
+}
+function anchorLoss(u, amount) {
+  if(amount<=0 || amount<=u.hp-1 || u.heroId!=="timewalker" || !timeAnchorFor(u))return amount;
+  const loss=Math.max(0,u.hp-1);
+  addLog("⏳ "+label(u)+" 触发【时锚不灭】，保留 "+(u.hp-loss)+" 点生命。");
+  const p=findPos(u);
+  if(p)fx.push({...p,text:"时锚不灭",kind:"shield"});
+  return loss;
 }
 function timeAnchorFor(u) {
   return u ? timeAnchors.find((a) => a.uid === u.uid) || null : null;
@@ -4498,7 +4515,7 @@ function handleUnitDeath(target, source, pos) {
 function payHpCost(u, amount, reason) {
   if (!u) return false;
   // 金属狂潮期间：技能的生命代价同样减半
-  const cost = u.metalTide > 0 ? amount * 0.5 : amount;
+  const cost = anchorLoss(u, u.metalTide > 0 ? amount * 0.5 : amount);
   u.hp -= cost;
   addLog("💢 " + label(u) + " 失去 " + cost + " 点生命值（" + (reason || "技能代价") + (cost !== amount ? "·金属狂潮减半" : "") + "）。");
   if (window.SFX) window.SFX.play("cost", { hero: u.heroId });
@@ -4738,6 +4755,7 @@ function applyDamage(target, amount, kind, source, opts) {
     if (pos) fx.push({ r: pos.r, c: pos.c, text: "鬼雄!", kind: "skill" });
   }
   const furyBefore = dmg > 0 ? berserkerStage(target) : 0;
+  dmg = anchorLoss(target, dmg);
   const hpBeforeSoul = target.hp;
   if(target.heroId==="trickster")cardsLocal().record(target,dmg,source);
   if (dmg > 0) target.hp -= dmg;
@@ -6488,7 +6506,7 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
         render();
         return;
       }
-      const debt = Math.min(3, target.soulDebt || 0);
+      const debt = anchorLoss(target, Math.min(3, target.soulDebt || 0));
       const actual = Math.min(debt, Math.max(0, target.hp));
       target.soulDebt = 0;
       cardsLocal().record(target,debt,a);
@@ -9490,7 +9508,7 @@ function render() {
         cell.classList.add("time-anchor-cell");
         const ta = document.createElement("span");
         ta.className = "time-anchor-mark " + (timeAnchor.kind === "void" ? "anchor-void" : "anchor-rift");
-        ta.title = "时空锚点：不占格、不阻挡。时间行者将在下一回合结束时回归此处。";
+        ta.title = "时空锚点：不占格、不阻挡。锚点存在时，时间行者不会死亡，回归后保护解除。";
         ta.innerHTML = '<i class="anchor-ring"></i><b class="anchor-core">✦</b><em class="anchor-label">' + (timeAnchor.kind === "void" ? "破空" : "裂空") + "</em>";
         cell.appendChild(ta);
       }
@@ -9969,7 +9987,7 @@ function updateHeroCard() {
   if (u.heroId === "timewalker") {
     const ta = timeAnchorFor(u);
     if (ta) {
-      chips.push('<span class="chip timewalker">🌌 时空锚点：(' + (ta.r + 1) + "," + (ta.c + 1) + ") · " + (ta.kind === "void" ? "破空" : "裂空") + " · 待回归</span>");
+      chips.push('<span class="chip timewalker">🌌 时空锚点：(' + (ta.r + 1) + "," + (ta.c + 1) + ") · " + (ta.kind === "void" ? "破空" : "裂空") + " · 时锚不灭生效中</span>");
     }
   }
   if (isTimeStopped(u)) chips.push('<span class="chip time-stop">⏳ 时间停止：无法行动 · 回合计时暂停</span>');
@@ -10239,7 +10257,7 @@ function renderDetailCard() {
   if (u.heroId === "ranger") st.push("普攻射程：相邻或同一直线 2 格（可越过中间单位与石柱，不能斜向）");
   if (u.heroId === "timewalker") {
     const ta = timeAnchorFor(u);
-    if (ta) st.push("时空锚点：(" + (ta.r + 1) + "," + (ta.c + 1) + ") · " + (ta.kind === "void" ? "破空" : "裂空") + " · 下一回合结束回归");
+    if (ta) st.push("时空锚点：(" + (ta.r + 1) + "," + (ta.c + 1) + ") · " + (ta.kind === "void" ? "破空" : "裂空") + " · 时锚不灭生效中 · 下一回合结束回归");
   }
   if (holyDomainAt(u)) st.push("神圣加护：处于己方领域，获得 0.5 格挡");
   if (isTitan(u)) st.push("泰坦形态：占据 2×2，受伤 -50%，免疫夹击，剩余 " + (u.titanTurns || 0) + " 回合");
@@ -12401,6 +12419,12 @@ function removeCrossesForDeadS(s, deadUid) {
 }
 
 /* ============================ 时间行者：锚点 / 时间停止 ============================ */
+function anchorLossS(s, u, amount) {
+  if(amount<=0 || amount<=u.hp-1 || u.heroId!=="timewalker" || !timeAnchorForS(s, u))return amount;
+  const loss=Math.max(0,u.hp-1);
+  slog(s,"⏳ "+uname(s,u)+" 触发【时锚不灭】，保留 "+(u.hp-loss)+" 点生命");
+  return loss;
+}
 function timeAnchorForS(s, u) {
   return u ? (s.timeAnchors || []).find((a) => a.uid === u.uid) || null : null;
 }
@@ -14360,6 +14384,7 @@ function applyDamage(s, target, amount, source, opts) {
     dmg = Math.max(0, target.hp - 1);
     slog(s, "👹 鬼雄：" + uname(s, target) + " 生命锁定为 1，并对九宫格内敌人反击 2 点");
   }
+  dmg = anchorLossS(s, target, dmg);
   const hpBeforeSoul = target.hp;
   if(target.heroId==="trickster")cardsS(s).record(target,dmg,source);
   if (dmg > 0) { target.hp -= dmg; slog(s, uname(s, target) + " 受到 " + dmg + " 点伤害（余 " + target.hp + "）"); }
@@ -14459,7 +14484,7 @@ function handleUnitDeathS(s, target, source, pos) {
 function payHpCostS(s, u, amount, reason) {
   if (!u) return false;
   // 金属狂潮期间：技能的生命代价同样减半
-  const cost = u.metalTide > 0 ? amount * 0.5 : amount;
+  const cost = anchorLossS(s, u, u.metalTide > 0 ? amount * 0.5 : amount);
   u.hp -= cost;
   slog(s, "💢 " + uname(s, u) + " 失去 " + cost + " 点生命值（" + (reason || "技能代价") + (cost !== amount ? "·金属狂潮减半" : "") + "）");
   const p = findPos(s, u);
@@ -15897,7 +15922,7 @@ function applyAction(state, player, action) {
       slog(s, "🔗 " + uname(s, u) + " 对 " + uname(s, t) + " 施加【灵魂烙印】（2 回合，攻击 -0.5）");
     } else if (sk.type === "soulclear") {
       if (!isUnit(t) || t.player === player || isMirrorS(t) || !(t.soulDebt > 0)) return err("灵魂清算：目标没有灵魂债务");
-      const debt = Math.min(3, t.soulDebt || 0);
+      const debt = anchorLossS(s, t, Math.min(3, t.soulDebt || 0));
       const actual = Math.min(debt, Math.max(0, t.hp));
       t.soulDebt = 0;
       cardsS(s).record(t,debt,u);
