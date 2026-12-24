@@ -178,6 +178,9 @@ let talismanUsed = { 1: false, 2: false }; // 是否已使用
 let talismanMode = null;               // 正在选择目标的锦囊 id
 let talismanTargets = [];              // 当前锦囊的可选目标格
 let omniPendingChoice = null;          // 全能锦囊等待目标选择时，已选中的普通锦囊 id
+// Roll back the consumption cursor, never the revealed options.
+let divineDraws = {1: [], 2: []};
+let divineCursor = {1: 0, 2: 0};
 let divineOffer = null;                // 请神令：{ player, options, choice }
 let divineOfferDismissed = false;      // 请神令抽卡弹窗被主动关闭
 let onlineTalismanChoice = null;       // 联机后手开局锦囊二选一：{ player, options }
@@ -1196,11 +1199,15 @@ function hydrateDivineOption(opt) {
   return opt;
 }
 function drawDivineOffer(player) {
+  const index = divineCursor[player];
+  const saved = divineDraws[player][index];
+  if (saved) return {player, options:JSON.parse(saved), choice:null, omni:false};
   const pool = divineSkillPool(player);
   for (let i = pool.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [pool[i], pool[j]] = [pool[j], pool[i]];
   }
+  if (pool.length) divineDraws[player][index] = JSON.stringify(pool.slice(0, 2));
   return { player, options: pool.slice(0, 2), choice: null, omni: false };
 }
 function grantDivineSkill(u, opt) {
@@ -2371,7 +2378,7 @@ function pushHistory() {
   try {
     history.push(JSON.stringify({
       board, phase, currentPlayer, winner, unitSeq, toPlace, placedIds,
-      talisman, talismanUsed, talismanBuff, extraMoves, graveyard, reviveOptions,
+      divineCursor, talisman, talismanUsed, talismanBuff, extraMoves, graveyard, reviveOptions,
       logs, turnActionUsed, turnActionsLeft, turnActionsMax, turnActorUid,
       empowerTurnActive, mists, blackFlames, meteors, meteorSeq, crosses, crossSeq, elementFields, elementFieldSeq,
       timeAnchors, timeAnchorSeq, holyDomains, holyDomainSeq, pendingHero, wildcards, localPools,
@@ -2382,6 +2389,11 @@ function pushHistory() {
   } catch (e) { /* 快照失败不影响对局 */ }
 }
 function applyHistorySnapshot(s) {
+  divineCursor = s.divineCursor || {1:0, 2:0};
+  divineOffer = null;
+  divineOfferDismissed = false;
+  omniPendingChoice = null;
+  closeDivinePanel();
   board = s.board || [];
   phase = s.phase || "placement";
   currentPlayer = s.currentPlayer || 1;
@@ -2461,6 +2473,8 @@ function undoStep() {
 }
 
 function init() {
+  divineDraws = {1: [], 2: []};
+  divineCursor = {1: 0, 2: 0};
   pickedTalisman = null;
   if (window.BoardScenes) window.BoardScenes.next();
   board = [];
@@ -8091,14 +8105,14 @@ function startTalismanUse(id) {
   }
 
   if (t.effect === "divine") {
-    if (divineOffer && divineOffer.player !== currentPlayer) {
+    if (gameMode === "online" && divineOffer && divineOffer.player !== currentPlayer) {
       addLog("另一名玩家的请神令尚未完成，请先完成选择。");
       render();
       return;
     }
     divineOfferDismissed = false;
     if (gameMode === "online") { onlineForward({ type: "talisman", id: tid }); return; }
-    if (!divineOffer || divineOffer.player !== currentPlayer) divineOffer = drawDivineOffer(currentPlayer);
+    divineOffer = drawDivineOffer(currentPlayer);
     if (!divineOffer.options || !divineOffer.options.length) {
       addLog("请神令：当前没有可抽取的未登场英雄技能。");
       divineOffer = null;
@@ -8176,7 +8190,7 @@ function openOmniPanel() {
           onlineForward({ type: "talisman", id: "omni", choice: "divine" });
           return;
         }
-        if (!divineOffer || divineOffer.player !== currentPlayer) divineOffer = drawDivineOffer(currentPlayer);
+        divineOffer = drawDivineOffer(currentPlayer);
         divineOffer.omni = true;
         if (!divineOffer.options || !divineOffer.options.length) {
           addLog("全能锦囊·请神令：当前没有可抽取的未登场英雄技能。");
@@ -8260,7 +8274,7 @@ function selectDivineOption(idx) {
   render();
 }
 function syncDivineOfferPanel() {
-  if (phase !== "battle" || !divineOffer || divineOffer.choice != null || divineOfferDismissed) { closeDivinePanel(); return; }
+  if (phase !== "battle" || !divineOffer || divineOffer.player !== currentPlayer || divineOffer.choice != null || divineOfferDismissed) { closeDivinePanel(); return; }
   if (gameMode === "online" && divineOffer.player !== mySide()) { closeDivinePanel(); return; }
   if (gameMode === "ai" && divineOffer.player === aiPlayer) { closeDivinePanel(); return; }
   if (document.querySelector(".divine-overlay")) return;
@@ -8339,6 +8353,7 @@ function useTalismanEffect(id, tr, tc, choiceId, divineChoice) {
         break;
       }
       if (!grantDivineSkill(u, opt)) { ok = false; break; }
+      divineCursor[player]++;
       const sk = u.divineSkill;
       addLog("📜 请神令：从 " + opt.sourceHeroName + " 抽取【" + opt.skillName + "】并赋予 " + label(u) +
         "（" + (sk.type === "passive" ? "被动" : "独立次数 " + (u.divineUses === Infinity ? "∞" : u.divineUses)) + "）。");
