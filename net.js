@@ -55,7 +55,7 @@
   const cloud = () => SERVER_URL === CLOUD_SERVER;
   const sessionKey = code => "grid.seat." + SERVER_URL + "/" + code;
   let handshake, retry, attempt=0, pending=null, heartbeat, deadline;
-  let nextHttp=null, stableTimer, actionTimer, recoveryButton;
+  let nextRelay=null, nextHttp=null, stableTimer, actionTimer, recoveryButton;
   const lastSeat="grid.lastSeat."+CLOUD_SERVER;
   function recentSeat(){
     try{
@@ -159,7 +159,7 @@
   function resetRoom(){
     clearTimeout(retry);
     stopConnectionTimers();
-    nextHttp=null;
+    nextRelay=nextHttp=null;
     const old=NET._ws;
     NET._ws=null;
     if(old)old.close();
@@ -192,11 +192,15 @@
     let ws;
     const preferHttp=window.document?.getElementById("prefer-http")?.checked;
     const useHttp=nextHttp ?? (preferHttp || direct);
-    nextHttp=null;
-    try{ws=useHttp?httpTransport(url):new WebSocket(url)}
-    catch{ws=httpTransport(url)}
+    // Both HTTPS routes resolve the same authoritative room and seat.
+    const viaRelay=nextRelay ?? (preferHttp && !direct);
+    nextRelay=nextHttp=null;
+    const relay="https://xin23106-grid-rooms.pages.dev/"+pending.code;
+    try{ws=useHttp?httpTransport(viaRelay?relay:url):new WebSocket(url)}
+    catch{ws=httpTransport(relay);ws.relay=true}
+    ws.relay=!!(ws.relay || (ws.http && viaRelay));
     NET._ws=ws;
-    if(ws.http||attempt)feedback("房间 "+pending.code+(ws.http?" · 正在尝试 HTTPS 备用连接…":" · 正在重新连接…"));
+    if(ws.http||attempt)feedback("房间 "+pending.code+(ws.relay?" · 正在连接移动线路…":ws.http?" · 正在尝试 HTTPS 直连…":" · 正在重新连接…"));
     const timer=handshake=setTimeout(()=>{if(NET._ws===ws&&!NET.connected)ws.onclose({code:1006})},ws.http?12000:5000);
     ws.onopen=()=>{
       if(ws!==NET._ws)return;
@@ -227,13 +231,16 @@
       NET._onMessage(msg);
       if(ws.http&&NET.connected){
         const badge=window.document?.getElementById("conn-badge");
-        if(badge&&!badge.textContent.includes("HTTPS"))badge.textContent+=" · HTTPS";
+        if(badge&&!badge.textContent.includes("HTTPS"))badge.textContent+=ws.relay?" · HTTPS 移动线路":" · HTTPS 直连";
       }
     };
     ws.onclose=e=>{
       clearTimeout(timer);
       if(ws!==NET._ws)return;
-      stopConnectionTimers();nextHttp=!ws.http;NET.connected=NET.available=false;NET._ws=null;
+      stopConnectionTimers();
+      nextRelay=!ws.http;
+      nextHttp=nextRelay||ws.relay;
+      NET.connected=NET.available=false;NET._ws=null;
       if(ws.readyState<2)ws.close();
       notifyStatus();
       if(e.code===4001||e.code===4004){if(e.code===4004)invalidateSeat();resetRoom();window.onNetError?.(e.code===4001?"房间已在其他页面打开":"房间已过期");return}
@@ -246,7 +253,7 @@
       const delay=Math.min(6500,250*2**Math.min(attempt++,5))+Math.floor(Math.random()*180);
       if(NET.code){
         const badge=window.document?.getElementById("conn-badge");
-        if(badge)badge.textContent="房间 "+NET.code+" · 正在重连 · "+(nextHttp?"HTTPS":"实时线路")+" · 第 "+attempt+" 次";
+        if(badge)badge.textContent="房间 "+NET.code+" · 正在重连 · "+(nextRelay?"移动线路":nextHttp?"HTTPS 直连":"实时线路")+" · 第 "+attempt+" 次";
       }
       retry=setTimeout(openCloud,delay);
     };
