@@ -1650,9 +1650,9 @@ function flankCountAt(s, r, c) {
   const seen = new Set();
   for (const [dr, dc] of DIRS) {
     const nr = r + dr, nc = c + dc;
-    if (!inB(nr, nc)) { wall++; continue; }
+    if (!inB(nr, nc) || s.board[nr][nc]?.pillar) { wall++; continue; }
     const t = unitAtS(s, nr, nc);
-    if (t && !isMirrorS(t) && !t.neutralNoFlank && t.player !== u.player && !seen.has(t.uid)) { seen.add(t.uid); enemy++; }
+    if (t && !t.sword && !isMirrorS(t) && !t.neutralNoFlank && t.player !== u.player && !seen.has(t.uid)) { seen.add(t.uid); enemy++; }
   }
   return { enemy, wall, total: enemy + wall };
 }
