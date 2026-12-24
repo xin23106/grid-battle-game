@@ -10220,7 +10220,7 @@ function updatePanel() {
         overlayStatsEl.innerHTML = rows.length ? '<div class="os-head">本局战绩</div>' + rows.join("") : "";
       }
       if (overlayMenuBtn) overlayMenuBtn.textContent = gameMode === "online" ? "退出对局" : "返回主菜单";
-      if (overlayBtn) overlayBtn.textContent = gameMode === "online" ? "返回联机大厅" : "再来一局";
+      updateRematch();
       overlayEl.classList.remove("hidden");
     }
   } else {
@@ -12130,8 +12130,30 @@ function syncOnlineTalismanChoice(state) {
 }
 
 /* 用服务器权威状态替换本地棋盘 */
+function updateRematch() {
+  const status = document.getElementById("rematch-status");
+  const online = gameMode === "online" && window.NET?.cloud && phase === "over";
+  status.hidden = !online;
+  overlayBtn.disabled = false;
+  if (!online) {
+    overlayBtn.textContent = gameMode === "online" ? "返回联机大厅" : "再来一局";
+    return;
+  }
+  const {myPlayer, ready, connected, players} = window.NET;
+  const mine = !!ready[myPlayer], other = !!ready[3-myPlayer];
+  overlayBtn.disabled = !connected || mine;
+  overlayBtn.textContent = mine ? "已确认 · 等待对手" : "再来一把";
+  status.textContent = !connected ? "正在重新连接房间…" :
+    mine ? (players < 2 ? "对手暂时离线，等待重连" : "已准备 1/2 · 等待对手确认") :
+    other ? "对手想再来一把，点击确认开局" : "双方确认后，在原房间重新抽将并更换地图";
+}
 function applyRemoteState(state) {
   if (!state) return;
+  if (phase === "over" && state.phase !== "over" && window.NET?.cloud) {
+    window.onNetJoined();
+    hideMenu();
+    overlayBtn.disabled = false;
+  }
   mergeServerLog(state);
   const prevSnap = bfxPrevSnap;      // 上一份快照（首个状态 / 重连后为 null → 不重播历史）
   if (!prevSnap) clearVisualFx();     // 首个权威状态 / 重连：清理旧动画队列，避免跨局残留
@@ -12291,6 +12313,7 @@ function applyRemoteState(state) {
 window.onNetState = applyRemoteState;
 /* 新房间 / 断线重连：清空本地日志并重置去重游标；随后 onNetState 会按服务端权威 log 重建（不重复刷屏） */
 window.onNetJoined = () => {
+  if (window.NET?.cloud) clearVictoryUi();
   if(window.NET?.cloud)hideMenu();
   logs = [];
   onlineLogSeq = 0;
@@ -12306,12 +12329,13 @@ window.onNetJoined = () => {
   history = [];
 };
 window.onNetStart = () => {
-  if (window.BoardScenes) window.BoardScenes.next();
+  if (!window.NET?.cloud && window.BoardScenes) window.BoardScenes.next();
   hideMenu();
   readyRow.classList.remove("hidden");
   updateModeBadge();
 };
 window.onNetStatus = (NET) => {
+  if (phase === "over" && gameMode === "online") updateRematch();
   netState.connected = NET.connected;
   netState.room = NET.code;
   netState.role = NET.myPlayer;
@@ -12334,7 +12358,7 @@ window.onNetStatus = (NET) => {
   readyRow.classList.toggle("hidden", !NET.code);
   for(const tag of [readyP1,readyP2])tag.classList.toggle("hidden", !!NET.cloud);
   const rb = document.getElementById("ready-btn");
-  if (rb) rb.classList.toggle("hidden", !NET.code || (NET.cloud && phase!=="over"));
+  if (rb) rb.classList.toggle("hidden", !NET.code || NET.cloud);
   syncServerInput();
   updateShareLink();
 };
@@ -12355,6 +12379,10 @@ window.onNetNotice = (m) => {
 /* ============================ 事件绑定 ============================ */
 restartBtn.addEventListener("click", init);
 overlayBtn.addEventListener("click", () => {
+  if (gameMode === "online" && window.NET?.cloud && phase === "over") {
+    if (NET.connected && !NET.ready[NET.myPlayer]) NET.markReady();
+    return;
+  }
   if (gameMode === "online") {
     overlayEl.classList.add("hidden");
     showMenu("online");
@@ -12446,6 +12474,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && menuEl && !menuEl.classList.contains("hidden")) hideMenu();
 });
 overlayMenuBtn.addEventListener("click", () => {
+  if (gameMode === "online" && window.NET?.cloud) window.NET.leaveCloud();
   overlayEl.classList.add("hidden");
   showMenu();
 });
