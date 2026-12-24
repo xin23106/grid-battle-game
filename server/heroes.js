@@ -141,4 +141,9 @@ module.exports = [
     extraSkills: [
       { name: "破空", type: "voidstep", uses: 1, damage: 2, radius: 1 },
     ] },
+  { id:"trickster",name:"诡术师",icon:"🎭",hp:5,sfx:"magic",tag:"欺诈 · 反制",desc:"以假死诱敌，以纸牌收割。两项技能都不耗步，敌方只能看到受击结果。",
+ passive:{name:"虚实",desc:"敌方看不到诡术师的剩余技能次数和反制状态。假死期间离开棋盘，敌方看到阵亡记录。"},
+ skill:{name:"反",type:"trickReturn",uses:1,free:true,condition:"秘密开启，敌方回合结束后手动结算",desc:"不耗步。暗中记录敌方回合遭受的英雄伤害，下个己方回合再点一次，恢复实际损失并按攻击者分别返还伤害，含溢出伤害。环境伤害不计。致命一击可假死，原格被占则在最近空格复活，逾期未释放则阵亡。"},
+ extraSkills:[{name:"假",type:"trickCard",uses:1,free:true,range:12,condition:"选择任意可见敌方英雄",desc:"不耗步。秘密造成 1 或 2 点伤害，可击杀。首次选 1 点可再发一次 1 点，可同回合更换目标。敌方仅见受伤结果。"}]}
+,
 ];

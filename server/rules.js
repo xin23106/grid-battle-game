@@ -94,6 +94,7 @@ function heroPassivesForUnitS(u) {
   return out;
 }
 function copyableSkillsS(u) {
+  if(u?.heroId==="trickster")return [];
   if (!u) return [];
   const out = unitSkills(u).slice();
   for (const p of heroPassivesForUnitS(u)) {
@@ -146,7 +147,7 @@ function divineSkillPoolS(s) {
   const existing = divineExistingKeysS(s);
   const pool = [];
   for (const h of HEROES) {
-    if (!h || seen.has(h.id)) continue;
+    if (!h || h.id==="trickster" || seen.has(h.id)) continue;
     const skills = heroSkills(h).slice();
     for (const p of heroPassivesS(h)) {
       const np = normalizePassiveSkillS(p);
@@ -466,6 +467,7 @@ function skillUsedThisTurnS(s, u, idx) {
   return !!(u && u.skillTurnUsed && u.skillTurnUsed[idx] === (s.turnSerial || 0));
 }
 function setSkillUses(s, u, idx, v) {
+  if(u.heroId==="trickster"&&idx<2&&v>0&&u.usesArr?.[idx]===0)return;
   const skills = unitSkills(u);
   const sk0 = skills[idx];
   if (sk0 && sk0.type === "dragoncharge" && isDragonknightS(u)) {
@@ -2190,6 +2192,7 @@ function applyDamage(s, target, amount, source, opts) {
     slog(s, "👹 鬼雄：" + uname(s, target) + " 生命锁定为 1，并对九宫格内敌人反击 2 点");
   }
   const hpBeforeSoul = target.hp;
+  if(target.heroId==="trickster")cardsS(s).record(target,dmg,source);
   if (dmg > 0) { target.hp -= dmg; slog(s, uname(s, target) + " 受到 " + dmg + " 点伤害（余 " + target.hp + "）"); }
   if (target.hp > 0) checkDragonAwakeningS(s, target);
   // 灵魂烙印：记录实际损失生命为灵魂债务（最多 3 点）。
@@ -2220,6 +2223,7 @@ function applyDamage(s, target, amount, source, opts) {
 }
 /* 单位阵亡统一处理（伤害 / 生命代价共用） */
 function handleUnitDeathS(s, target, source, pos) {
+  if(target?.heroId==="trickster" && cardsS(s).vanish(target,pos))return;
   if (!target || !pos) return;
   if (target.neutral) {
     s.board[pos.r][pos.c] = null;
@@ -2607,7 +2611,98 @@ function tickElementFieldsS(s, player) {
   }
 }
 
+// One state machine for local play, AI simulation and authoritative rooms.
+function cardKit(ctx){
+  const {board,packs,emit,hit,spot,log,graveyard,spend}=ctx;
+  const player=ctx.player;
+  const pack=p=>packs[p]||(packs[p]={});
+  const live=p=>board.flat().find(u=>u?.heroId==="trickster"&&u.player===p&&!u.titanPart);
+  function begin(){
+    for(const p of [1,2]){
+      const a=packs[p]?.counter;
+      if(!a)continue;
+      if(player!==p)a.watching=true;
+      else if(a.watching){a.ready=true;a.watching=false}
+    }
+  }
+  function record(u,dmg,src){
+    if(u.heroId!=="trickster"||!(dmg>0)||!src?.uid||src.player!==3-u.player||src.player!==player)return;
+    const a=packs[u.player]?.counter;
+    if(!a?.watching||a.uid!==u.uid)return;
+    a.loss+=Math.min(Math.max(0,u.hp),dmg);
+    a.hits[src.uid]=(a.hits[src.uid]||0)+dmg;
+    if(u.hp<=dmg)a.fatal=true;
+  }
+  function vanish(u,pos){
+    const a=packs[u.player]?.counter;
+    if(!a?.fatal||a.uid!==u.uid||a.ghost)return false;
+    a.ghost={unit:u,r:pos.r,c:pos.c};
+    board[pos.r][pos.c]=null;
+    log((ctx.prefix||"")+"玩家"+u.player+"·诡术师 阵亡！");
+    return true;
+  }
+  function expire(){
+    const a=packs[player]?.counter;
+    if(!a?.ready)return;
+    if(a.ghost){
+      const {unit:u,r,c}=a.ghost;
+      graveyard.push({player,heroId:u.heroId,deadUid:u.uid,r,c,usesLeft:0,usesArr:u.usesArr.slice(),snapshot:JSON.parse(JSON.stringify(u))});
+      ctx.kill(3-player);
+    }
+    delete packs[player].counter;
+  }
+  function cast(u,n,to){
+    if(!u||u.heroId!=="trickster"||u.player!==player)return "请选择诡术师";
+    const t=pack(player);
+    if(n===0){
+      if(t.spent||t.counter)return "本局已使用反";
+      spend(u,0,0);t.spent=true;
+      t.counter={uid:u.uid,loss:0,hits:{}};
+    }else if(n===1||n===2){
+      const enemy=board.flat().find(e=>e?.uid===to&&e.player===3-player&&!e.isMinion&&!e.sword&&!e.pillar&&!e.hammer&&!e.titanPart&&!e.isMirror&&e.heroId&&!(e.stealth?.turns>0));
+      if(!enemy||!ctx.target(enemy))return "请选择可见的敌方英雄";
+      if(t.points>=2||t.points===1&&n!==1)return "剩余牌数不足";
+      t.points=(t.points||0)+n;
+      spend(u,1,t.points===1?1:0);
+      emit("hit",ctx.pos(enemy));hit(enemy,n,u);
+    }else return "无效点数";
+  }
+  function release(){
+    const t=packs[player],a=t?.counter;
+    if(!a?.ready)return "还未到反制回合";
+    const u=a.ghost?.unit||live(player);
+    if(!u||u.uid!==a.uid)return "诡术师已阵亡";
+    if(a.ghost){
+      const cell=spot(a.ghost);
+      if(!cell)return "棋盘没有复活空格";
+      board[cell.r][cell.c]=u;
+      emit("return",cell);
+      log("🎭 诡术师重返战场");
+    }
+    delete t.counter;
+    u.hp=Math.min(u.maxHp,Math.max(0,u.hp)+a.loss);
+    for(const [id,n] of Object.entries(a.hits)){
+      const target=board.flat().find(e=>e?.uid===Number(id)&&e.player===3-player&&!e.titanPart);
+      if(target){emit("hit",ctx.pos(target));hit(target,n,u)}
+    }
+  }
+  return {begin,record,vanish,expire,cast,release};
+}
+function cardsS(s){
+  return cardKit({prefix:"☠ ",board:s.board,packs:s.tricks||(s.tricks={}),player:s.currentPlayer,graveyard:s.graveyard,
+    pos:u=>findPos(s,u),target:u=>isUnit(u)&&!isMirrorS(u),spend:(u,i,n)=>setSkillUses(s,u,i,n),
+    spot:g=>reviveCellForS(s,g),hit:(u,n,src)=>applyDamage(s,u,n,src),log:m=>slog(s,m),
+    kill:p=>{if(s.stats)s.stats.kills[p]++},
+    emit:(kind,p)=>{
+      if(!p)return;
+      const seq=(s.trickSeq||0)+1;s.trickSeq=seq;
+      s.trickFx=[...(s.trickFx||[]).slice(-11),{kind,seq,r:p.r,c:p.c}];
+    }
+  });
+}
+
 function beginTurn(s) {
+  cardsS(s).begin();
   s.turnSerial = (s.turnSerial || 0) + 1;
   const isExtraTurn = !!s.turnIsExtra; // 行军令额外回合：不推进鸦天狗
   s.turnIsExtra = false;
@@ -2672,6 +2767,7 @@ function heroHasFreeUses(s, u) {
 /* 是否还有可执行行动（用于“不能直接跳过回合”与“无行动自动跳过”）
  * 被抓取 / 冰封的单位不能行动，因此不计入 */
 function hasAnyActionState(s, player) {
+  if(s.tricks?.[player]?.counter?.ready)return true;
   for (const u of unitsOf(s, player)) {
     if (u.frozen > 0) continue;
     if (isDisabled(u)) continue; // 抓取 / 眩晕：本回合无法移动/攻击/用技能
@@ -2791,6 +2887,8 @@ function finish(s, u, isFree, keepOpen, normalAttack = false) {
   }
 }
 function endTurnOnce(s) {
+  cardsS(s).expire();
+  if(checkVictory(s))return;
   const ended = s.currentPlayer;
   sceneBeforeTurnEndS(s, ended);
   if (checkVictory(s)) return;
@@ -2854,7 +2952,7 @@ function settleStuckTurns(s) {
   }
 }
 function checkVictory(s) {
-  const p1 = unitsOf(s, 1).length, p2 = unitsOf(s, 2).length;
+  const p1 = unitsOf(s, 1).length||s.tricks?.[1]?.counter?.ghost||0, p2 = unitsOf(s, 2).length||s.tricks?.[2]?.counter?.ghost||0;
   if (p1 === 0 || p2 === 0) {
     s.phase = "over"; s.winner = p1 === 0 ? 2 : 1;
     // 对局结束：清理临时石柱 / 毒雾 / 潜行状态
@@ -3042,6 +3140,13 @@ function applyAction(state, player, action) {
     s.logSeq = keepSeq;
     slog(s, "↩ 玩家" + player + " 悔棋：回退到上一步");
     return { ok: true, state: s };
+  }
+  if(act==="trickRelease"){
+    pushUndo();
+    const issue=cardsS(s).release();
+    if(issue)return err(issue);
+    checkVictory(s);
+    return {ok:true,state:s};
   }
   if (act === "end") {
     if (s.turnActionsLeft === s.turnActionsMax && hasAnyActionState(s, player) && hasAnyMoveState(s, player)) return err("必须先行动，不能直接跳过回合");
@@ -3407,6 +3512,14 @@ function applyAction(state, player, action) {
     if (sk.oncePerTurn && skillUsedThisTurnS(s, u, idx)) return err("【" + sk.name + "】每个回合最多使用 1 次");
     if (sk.costSwords && (u.swords || 0) < sk.costSwords) return err("没有剑，无法发动剑圣");
     if (!skillFreeForS(u, sk) && !canActNow(s, u)) return err("本回合已经行动过了");
+    if(sk.type==="trickReturn"||sk.type==="trickCard"){
+      if(u.heroId!=="trickster"||idx!==(sk.type==="trickCard"?1:0))return err("无效技能");
+      if(idx===1&&![1,2].includes(action.points))return err("请选择 1 或 2 点");
+      const issue=cardsS(s).cast(u,idx?action.points:0,action.targetUid);
+      if(issue)return err(issue);
+      checkVictory(s);
+      return {ok:true,state:s};
+    }
     if (sk.type === "mirrorclone" || sk.type === "mirrorshift") {
       slog(s, uname(s, u) + " 释放【" + sk.name + "】", { only: player });
     } else {
@@ -3624,6 +3737,7 @@ function applyAction(state, player, action) {
       const debt = Math.min(3, t.soulDebt || 0);
       const actual = Math.min(debt, Math.max(0, t.hp));
       t.soulDebt = 0;
+      cardsS(s).record(t,debt,u);
       t.hp = Math.max(0, t.hp - debt);
       if (t.hp > 0) checkDragonAwakeningS(s, t);
       slog(s, "⛓ 灵魂清算：" + uname(s, u) + " 对 " + uname(s, t) + " 造成 " + actual + " 点真实伤害，灵魂债务归零");
