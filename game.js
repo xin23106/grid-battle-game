@@ -2883,7 +2883,7 @@ function settleStuckTurns() {
  * 「不耗步」技能 / 行军令的额外移动，最后手动点「结束回合」交给对方。
  * - isFree=true（不耗步技能）不消耗行动机会；
  * - 普通行动消耗 1 次行动机会（雷电之主强化回合为 2 次）。 */
-function afterAction(actor, isFree, keepOpen) {
+function afterAction(actor, isFree, keepOpen, normalAttack = false) {
   inputLockUntil = Date.now() + 160; // 表现层：极短输入锁，防止连点造成重复行动（规则本身也会校验）
   const wolfHumanChain = !!(actor && isWolfHuman(actor) && actor.wolfAttackChain);
   const wolfActions = !!(actor && isWolfking(actor) && actor.wolfForm === "wolf");
@@ -2901,7 +2901,14 @@ function afterAction(actor, isFree, keepOpen) {
         turnActorUid = actor.uid;
         actor.wolfExtraUsed = true;
       } else {
-        actor.wolfActionsLeft = Math.max(0, (actor.wolfActionsLeft || 0) - 1);
+        // 满月：非击杀普攻结束本轮连动，只有先移动才有第二步。
+        if (normalAttack) {
+          actor.wolfActionsLeft = 0;
+          turnActionsLeft = 0;
+          turnActionUsed = true;
+        } else {
+          actor.wolfActionsLeft = Math.max(0, (actor.wolfActionsLeft || 0) - 1);
+        }
         if (actor.wolfActionsLeft > 0) {
           turnActionUsed = false;
           turnActionsLeft = 0;
@@ -4860,7 +4867,7 @@ function normalAttack(attacker, target, contact) {
     }
   }
   turnActionUsed = true;
-  afterAction(attacker);
+  afterAction(attacker, false, false, true);
 }
 
 /* 技能伤害结算：技能【不享受】夹击加成；但享受「猛攻令」/「孤胆」+1 */
@@ -10060,7 +10067,7 @@ function renderDetailCard() {
   if (isWolfking(u)) {
     st.push("满月狼王形态：" + (u.wolfForm === "wolf" ? "狼形态" : "人形态"));
     if (u.wolfForm === "human") st.push("人形态猎人心流：本回合已穿越 " + (u.wolfHumanTargets || []).length + " 名敌人；同目标不可重复。");
-    else st.push("狼形态：本回合剩余连续行动 " + (u.wolfActionsLeft || 0) + " 次；击杀会刷新自己的步数。");
+    else st.push("狼形态：可走走或走A，普攻后结束连动。剩余行动 " + (u.wolfActionsLeft || 0) + " 次；击杀会刷新自己的步数。");
   }
   if (u.heroId === "mage" && u.elementsUsed && u.elementsUsed.length) st.push("五元已使用元素：" + u.elementsUsed.map((k) => ELEMENTS[k] ? ELEMENTS[k].name : k).join(" / "));
   if (u.heroId === "hillking") {
