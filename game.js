@@ -1279,7 +1279,8 @@ function skillUsesLeft(u, idx) {
   if (u && u.copiedSkill && s === u.copiedSkill) {
     return u.copiedUses != null ? u.copiedUses : s.uses;
   }
-  if (skills.length === 1) return u.usesLeft;
+  // A lone native skill keeps its counter when a divine or copied skill is appended.
+  if (idx === 0 && heroSkills(heroDef(u.heroId)).length === 1 && u.usesLeft != null) return u.usesLeft;
   return u.usesArr && u.usesArr[idx] != null ? u.usesArr[idx] : s.uses;
 }
 function skillUsedThisTurn(u, idx) {
@@ -1299,10 +1300,6 @@ function setSkillUsesLeft(u, idx, v) {
   }
   if (sk0 && u && u.copiedSkill && sk0 === u.copiedSkill) {
     u.copiedUses = v;
-    return;
-  }
-  if (skills.length === 1) {
-    u.usesLeft = v;
     return;
   }
   u.usesArr = u.usesArr || [];
@@ -8897,6 +8894,29 @@ function buildHammerObj(h) {
 function buildPillarObj(p) {
   const el = document.createElement("div");
   el.className = "pillar-obj";
+  if (p.scenePillar) {
+    el.title = "霜月雪峰 · 永久地形，阻挡移动、突进、传送和推击";
+    el.setAttribute("role","img");
+    el.setAttribute("aria-label",el.title);
+    el.style.cssText = "animation:none;z-index:1;border-radius:8px;background:linear-gradient(165deg,#426b9166,#142849bb)";
+    const ice = "frost" + p.uid;
+    el.innerHTML = `<svg viewBox="0 0 120 120" width="100%" height="100%" aria-hidden="true">
+      <defs><linearGradient id="${ice}" x2=".3" y2="1"><stop stop-color="#fff"/><stop offset=".53" stop-color="#caf4ff"/><stop offset="1" stop-color="#599aca"/></linearGradient></defs>
+      <ellipse cx="60" cy="99" rx="55" ry="12" fill="#10223e" opacity=".68"/>
+      <path fill="#6084aa" d="M5 91L19 55 27 45 42 62 85 48 94 32 115 88Z"/>
+      <path fill="#d5eeff" d="M14 69L19 55 27 45 40 62 28 55 24 62 21 60ZM78 58L94 32 107 66 96 53 93 58 90 49Z"/>
+      <path fill="#25385a" d="M6 97L31 66 41 43 51 35 62 10 77 34 82 54 93 66 100 83 116 98 69 107 41 106Z"/>
+      <path fill="#7396bd" d="M6 97L31 66 41 43 51 35 62 10 55 55 38 83 41 69 25 91Z"/>
+      <path fill="#415e88" d="M62 10L77 34 82 54 93 66 100 83 116 98 91 91 76 63 79 85 66 67Z"/>
+      <path fill="url(#${ice})" d="M9 95L31 66 41 43 51 35 62 10 60 36 49 56 48 47 37 69 32 68ZM62 10L77 34 82 54 71 39 72 52 60 36ZM56 49L50 75 32 97 43 78ZM63 60L66 81 60 98 58 80Z"/>
+      <path fill="#fff" d="M36 54L41 43 51 35 62 10 56 36 43 47 45 41ZM62 10L77 34 65 24 66 32Z"/>
+      <path fill="#8cbfe0" d="M76 49L91 67 98 84 88 73 89 81ZM20 95L28 78 30 84 40 80 31 95Z"/>
+      <path fill="url(#${ice})" d="M3 97L21 89 35 93 46 85 60 98 74 88 83 94 97 90 117 98 92 104 65 109 31 106Z"/>
+      <path fill="#fff" d="M3 97L21 89 35 93 17 94 24 96ZM35 93L46 85 60 98 45 91ZM76 98L97 90 111 96 97 94Z"/>
+      <g fill="#eafaff"><circle cx="22" cy="26" r="1.6"/><circle cx="10" cy="49" r="1"/><circle cx="105" cy="19" r="1.3"/><path d="M83 9L84 15 89 16 84 17 83 23 82 17 77 16 82 15Z"/></g>
+    </svg>`;
+    return el;
+  }
   const rock = document.createElement("div");
   rock.className = "pillar-rock";
   rock.textContent = "⛰";
