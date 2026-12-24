@@ -3041,7 +3041,11 @@ function applyAction(state, player, action) {
 
   if (act === "talisman") {
     if (s.talismanUsed[player] || !s.talisman[player]) return err("没有可用的锦囊");
-    const owned = talDef(s.talisman[player]);
+    const requested = action.id ?? s.talisman[player];
+    const bonus = s.sceneState?.bonusTalismans?.[player];
+    const slot = requested === s.talisman[player] ? -1 : bonus?.indexOf(requested) ?? -1;
+    if (slot < 0 && requested !== s.talisman[player]) return err("手中没有这张锦囊");
+    const owned = talDef(requested);
     if (!owned) return err("未知锦囊");
     let t = owned;
     let omniUsed = false;
@@ -3060,7 +3064,7 @@ function applyAction(state, player, action) {
       // 第一阶段：服务器抽取候选技能并等待玩家选择；此阶段不消耗锦囊。
       if (action.divineChoice == null && !hasTo) {
         if (s.divineOffer) {
-          if (s.divineOffer.player === player) return { ok: true, state: s };
+          if (s.divineOffer.player === player) { s.divineOffer.omni = omniUsed; return { ok: true, state: s }; }
           return err("另一名玩家的请神令尚未完成");
         }
         const offer = drawDivineOfferS(s, player);
@@ -3169,8 +3173,11 @@ function applyAction(state, player, action) {
       }
       default: return err("未知锦囊");
     }
-    s.talismanUsed[player] = true;
-    promoteSceneTalismanS(s, player);
+    if (slot >= 0) bonus.splice(slot, 1);
+    else {
+      s.talismanUsed[player] = true;
+      promoteSceneTalismanS(s, player);
+    }
     // 锦囊成功使用：向双方公开“本次使用的具体名称”（未使用的锦囊与部署阶段仍保密）
     if (omniUsed) slog(s, "🌈 玩家" + player + " 使用全能锦囊，转化为【" + t.name + "】");
     else slog(s, "🎴 玩家" + player + " 使用了【" + t.name + "】");
