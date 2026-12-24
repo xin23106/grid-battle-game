@@ -855,7 +855,7 @@ function titanPlacementAnchorsS(s, u) {
     seen.add(k);
     if (!inB(a.r, a.c) || !inB(a.r + 1, a.c + 1)) continue;
     if (p.r < a.r || p.r > a.r + 1 || p.c < a.c || p.c > a.c + 1) continue;
-    if (canTitanFitS(s, u, a.r, a.c, false)) out.push(a);
+    if (canTitanFitS(s, u, a.r, a.c, u.heroId === "hillking")) out.push(a);
   }
   return out;
 }
@@ -3587,6 +3587,7 @@ function applyAction(state, player, action) {
       if (isTitanS(u)) return err("泰坦之力已经生效");
       const anchor = titanAnchorForClickS(s, u, r, c);
       if (!anchor) return err("泰坦之力：请选择包含山丘之王的合法 2×2 区域");
+      pickupHammerAtS(s, u, titanPlacementCellsS(anchor));
       u.size = 2;
       u.titanTurns = sk.duration || 4;
       placeTitanFootprintS(s, u, anchor.r, anchor.c);
