@@ -10285,7 +10285,11 @@ function updatePanel() {
       : (undoLocked ? "本回合已锁定悔棋" : "悔棋：回退到上一步");
   }
   const mustAct = phase === "battle" && turnActionsLeft === turnActionsMax && hasAnyAction(currentPlayer) && hasAnyMove(currentPlayer);
-  skipBtn.disabled = mustAct;
+  skipBtn.disabled = mustAct || (gameMode === "ai" && currentPlayer === aiPlayer);
+  if (gameMode === "ai" && currentPlayer === aiPlayer) {
+    if (undoBtn) { undoBtn.disabled = true; undoBtn.title = "电脑行动中"; }
+    if (phase === "battle") turnHintEl.textContent = "电脑行动中 · 金色为行动者，蓝色为落点，红色为目标";
+  }
   const acted = phase === "battle" && turnActionsLeft < turnActionsMax;
   skipBtn.textContent = mustAct ? "结束回合（请先行动）" : acted ? "结束回合 ▶" : "结束回合";
   skipBtn.classList.toggle("ready", acted && !mustAct);
@@ -10629,8 +10633,8 @@ function dangerAt(r, c, u) {
   if (f.enemy >= 1 && f.total >= 2) danger += 6; // 会被夹击
   for (const [dr, dc] of DIRS) {
     const t = unitAt(r + dr, c + dc);
-    if (t && !t.sword && t.player !== u.player) {
-      if (resolveNormalAttack(t, u).damage >= u.hp) danger += 20; // 可能被秒
+    if (isUnit(t) && t.player !== u.player && !hiddenFrom(t,u.player)) {
+      if (aiAttackPower(t, u) >= u.hp + (u.shield || 0)) danger += 20; // 可能被秒
     }
   }
   return danger;
@@ -11008,14 +11012,13 @@ function aiCopiedSkillValue(sk) {
 }
 
 /* AI 消耗龙人的额外移动机会（龙胆） */
-function aiUseDragonMoves() {
+function aiDragonStep() {
   for (const u of unitsOf(aiPlayer)) {
     if (!hasPassiveEffect(u, "longren", "龙胆")) continue;
     if (isSilenced(u) || isRooted(u)) continue;
-    let guard = 0;
-    while ((u.dragonMoves || 0) > 0 && guard++ < 8) {
+    if ((u.dragonMoves || 0) > 0) {
       const pos = findPos(u);
-      if (!pos) break;
+      if (!pos) continue;
       let best = null;
       for (const [dr, dc] of DIRS) {
         const nr = pos.r + dr;
@@ -11024,11 +11027,8 @@ function aiUseDragonMoves() {
         const dist = nearestEnemyDist(nr, nc, aiPlayer);
         if (!best || dist < best.d) best = { r: nr, c: nc, d: dist };
       }
-      if (!best) { u.dragonMoves = 0; break; }
-      board[best.r][best.c] = u;
-      board[pos.r][pos.c] = null;
-      u.dragonMoves -= 1;
-      addLog("🤖 龙人使用龙胆额外移动到 (" + (best.r + 1) + "," + (best.c + 1) + ")。");
+      if (!best) { u.dragonMoves = 0; continue; }
+      return {type:"dragon",u,pos,target:best};
     }
   }
 }
@@ -11182,11 +11182,11 @@ function aiEnumerate() {
     const rooted = isRooted(u);
 
     // 普通攻击（本回合若已行动则不可）
-    if (!turnActionUsed) {
+    if (!turnActionUsed || (isWolfHuman(u) && u.wolfAttackChain)) {
       if (isTitan(u)) {
         const seenPair = new Set();
         for (const pair of titanAttackPairs(u)) {
-          const victims = pair.map(([r, c]) => unitAt(r, c)).filter((v, i, arr) => v && v.player !== u.player && !hiddenFrom(v, u.player) && arr.indexOf(v) === i);
+          const victims = pair.map(([r, c]) => unitAt(r, c)).filter((v, i, arr) => isUnit(v) && v.player !== u.player && !hiddenFrom(v, u.player) && arr.indexOf(v) === i);
           if (!victims.length) continue;
           const key = pair.map(([r, c]) => r + "_" + c).join("|");
           if (seenPair.has(key)) continue;
@@ -11194,10 +11194,10 @@ function aiEnumerate() {
           let sc = 0;
           for (const v of victims) {
             const res = resolveNormalAttack(u, v);
-            const dmg = res.damage + (u.hammerBuff ? 1 : 0);
-            sc += w.dmgW * dmg + (v.hp <= dmg ? w.killW : 0) + 6;
+            const dmg = aiAttackPower(u,v);
+            sc += w.dmgW * dmg + (v.hp + (v.shield || 0) <= dmg ? w.killW : 0) + 6;
           }
-          const tgt = pair.find(([r, c]) => { const v = unitAt(r, c); return v && v.player !== u.player; }) || pair[0];
+          const tgt = pair.find(([r, c]) => { const v = unitAt(r, c); return isUnit(v) && v.player !== u.player; }) || pair[0];
           acts.push({ type: "attack", u, pos, target: { r: tgt[0], c: tgt[1] }, score: sc });
         }
       } else {
@@ -11206,8 +11206,8 @@ function aiEnumerate() {
         if (t && !t.sword && t.player !== u.player && !hiddenFrom(t, u.player)) {
           if (isWolfHuman(u) && !wolfHumanCanAttack(u, t)) continue;
           const res = resolveNormalAttack(u, t);
-          const dmg = res.damage + (u.ravenBuff ? 1 : 0) + (u.hammerBuff ? 1 : 0);
-          const kill = t.hp <= dmg;
+          const dmg = aiAttackPower(u,t);
+          const kill = t.hp + (t.shield || 0) <= dmg;
           let splashScore = 0;
           if (u.heroId === "yangjian") {
             const tr0 = pos.r + dr, tc0 = pos.c + dc;
@@ -11233,12 +11233,13 @@ function aiEnumerate() {
           if (Math.abs(rr - pos.r) + Math.abs(cc - pos.c) !== 2) continue;
           if (rr !== pos.r && cc !== pos.c) continue;
           const t = unitAt(rr, cc);
-          if (!t || t.player === u.player || hiddenFrom(t, u.player)) continue;
+          if (!isUnit(t) || t.player === u.player || hiddenFrom(t, u.player)) continue;
           const res = resolveNormalAttack(u, t);
-          const kill = t.hp <= res.damage;
+          const dmg = aiAttackPower(u,t);
+          const kill = t.hp + (t.shield || 0) <= dmg;
           acts.push({
             type: "attack", u, pos, target: { r: rr, c: cc },
-            score: w.dmgW * res.damage + (kill ? w.killW : 0) + (res.flank ? w.flankW : 0) + 6,
+            score: w.dmgW * dmg + (kill ? w.killW : 0) + (res.flank ? w.flankW : 0) + 6,
           });
         }
       }
@@ -11890,47 +11891,145 @@ function aiApplyAction(act) {
   }
 }
 /* AI 完成一次回合（可能包含多次「不结束回合」的剑圣突进） */
-function aiTakeTurn() {
-  if (window.Codex && window.Codex.isOpen && window.Codex.isOpen()) return; // 图鉴打开时暂停 AI，关闭后恢复
-  if (gameMode !== "ai" || phase !== "battle" || currentPlayer !== aiPlayer) return;
-  for (const u of unitsOf(aiPlayer)) if (u.dragonPending) chooseDragonFormAI(u);
-  aiUseTalisman(); // 先考虑使用锦囊（不占用行动）
-  aiUseDragonMoves(); // 龙胆：先消耗额外移动机会
-  const w = AI_DIFF[aiDifficulty] || AI_DIFF.normal;
-  let guard = 0;
-  while (gameMode === "ai" && phase === "battle" && currentPlayer === aiPlayer && guard++ < 8) {
-    // 与真人一致：本回合的「正常行动」尚未使用前，不能直接跳过回合
-    const mustAct = turnActionsLeft === turnActionsMax;
-    const acts = aiEnumerate();
-    if (!acts.length) break; // 确实没有任何合法行动（如全员被冰封 / 被围死）→ 允许结束（防死锁）
-    let best = null;
-    for (const a of acts) {
-      const sc = a.score + Math.random() * w.noise;
-      if (!best || sc > best._sc) {
-        a._sc = sc;
-        best = a;
+function aiAttackPower(u,t) {
+  return resolveNormalAttack(u,t).damage + attackerBonus(u) +
+    Number(!!u.ravenBuff) + Number(!!u.metalBuff) + Number(!!u.hammerBuff);
+}
+
+// Evaluate adjacent follow-ups and enemy replies on the proposed square.
+function aiPositionValue(a, scene) {
+  const {u,pos,target:{r,c}} = a;
+  if (isTitan(u)) return 0;
+  const saved = board[r][c];
+  const on = p => p.r === r && p.c === c;
+  const hazard = (scene?.lava?.some(on) ? .5 : 0) +
+    (scene?.starWarnings?.some(on) ? 1 : 0);
+  const hp = u.hp + (u.shield || 0);
+  let reply = 0, follow = 0;
+  try {
+    board[pos.r][pos.c] = null;
+    board[r][c] = u;
+    const seen = new Set();
+    for (const [dr,dc] of DIRS) for (const dist of [1,2]) {
+      const t = unitAt(r+dr*dist,c+dc*dist);
+      if (!isUnit(t) || t.player === u.player || seen.has(t.uid) || hiddenFrom(t,u.player)) continue;
+      seen.add(t.uid);
+      if (dist === 1 || u.heroId === "ranger" || isDragonForm(u)) {
+        const dmg = aiAttackPower(u,t);
+        const combo = (isWolfking(u) && u.wolfForm === "wolf" && u.wolfActionsLeft > 1) || turnActionsLeft > 1;
+        const lethal = dmg >= t.hp + (t.shield || 0);
+        follow = Math.max(follow, combo ? (lethal ? 132 : dmg*14+9) : (lethal ? 12 : dmg*3));
+      }
+      if ((dist === 1 || t.heroId === "ranger" || isDragonForm(t)) && !isDisabled(t) && !t.frozen) {
+        reply = Math.max(reply,aiAttackPower(t,u));
       }
     }
-    // 必须行动时，即使没有「正收益」行动，也要执行一个合法行动（不能直接跳过回合）
-    if (!(best && (best._sc > 0 || mustAct))) break;
-    addLog("🤖 电脑（玩家" + aiPlayer + "）行动。");
-    aiApplyAction(best); // 剑圣不结束回合，会继续循环
+  } finally {
+    board[r][c] = saved;
+    board[pos.r][pos.c] = u;
   }
-  if (phase === "battle" && currentPlayer === aiPlayer) {
-    addLog("🤖 电脑（玩家" + aiPlayer + "）结束回合。");
+  const risk = hazard >= hp ? 180 : hazard*26 + reply*3 + (reply+hazard >= hp ? 42 : 0);
+  return (follow-risk) * (aiDifficulty === "hard" ? 1 : .72);
+}
+
+function aiPreview(a, note) {
+  const bar = document.createElement("div");
+  bar.setAttribute("role","status");
+  bar.style.cssText = "position:fixed;top:max(9px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:9990;background:#101e34f5;color:#ffe5ae;border:1px solid #d2ae69;border-radius:12px;box-shadow:0 5px 20px #0006;padding:9px 15px;font:bold clamp(13px,2vw,16px)/1.5 system-ui;max-width:90vw;width:max-content;text-align:center;pointer-events:none";
+  const markers = [];
+  const mark = (p,color) => {
+    const cell = boardEl.querySelectorAll(".cell")[p.r*SIZE+p.c];
+    if (!cell) return;
+    const m = document.createElement("div");
+    m.style.cssText = "position:absolute;inset:2px;z-index:50;pointer-events:none;border-radius:9px;border:3px solid "+color+";box-shadow:inset 0 0 16px "+color+"88";
+    cell.appendChild(m);
+    markers.push(m);
+  };
+  if (a) {
+    const t = unitAt(a.target.r,a.target.c);
+    const moving = a.type === "move" || a.type === "dragon";
+    const verb = a.type === "attack" ? "普攻" : moving ? (a.type === "dragon" ? "龙胆移动" : "移动") :
+      "施放「"+(unitSkills(a.u)[a.skillIdx||0]?.name || "元素技")+"」";
+    const who = x => heroDef(x.heroId)?.name || "单位";
+    const target = isUnit(t) && !hiddenFrom(t,3-aiPlayer) ? who(t) : (a.target.r+1)+"行"+(a.target.c+1)+"列";
+    note = hiddenFrom(a.u,3-aiPlayer) ? "潜行中" : who(a.u)+" · "+verb+(t === a.u ? "" : " → "+target);
+    if (!hiddenFrom(a.u,3-aiPlayer)) mark(a.pos,"#ffda78");
+    if (t !== a.u && !hiddenFrom(a.u,3-aiPlayer)) mark(a.target,moving ? "#62e4ff" : "#ff8278");
+  }
+  bar.textContent = "电脑  ·  "+note;
+  document.body.appendChild(bar);
+  return () => { bar.remove(); markers.forEach(m=>m.remove()); };
+}
+
+async function aiTakeTurn(active) {
+  const wait = async ms => {
+    do {
+      await new Promise(resolve=>setTimeout(resolve,ms));
+      if (!active()) return false;
+      ms = 180;
+    } while (document.hidden || !menuEl.classList.contains("hidden") || window.Codex?.isOpen?.());
+    return true;
+  };
+  const preview = async (a,note,ms) => {
+    const clear = aiPreview(a,note);
+    try { return await wait(ms); } finally { clear(); }
+  };
+  if (!await wait(550)) return;
+  for (const u of unitsOf(aiPlayer)) if (u.dragonPending) chooseDragonFormAI(u);
+  const card = talisman[aiPlayer] && getTalismanById(talisman[aiPlayer]);
+  if (aiUseTalisman() && active() && !await preview(null,"使用锦囊 · "+(card?.name || "锦囊"),1150)) return;
+  for (let i=0; i<8 && active(); i++) {
+    const step = aiDragonStep();
+    if (!step) break;
+    if (!await preview(step,null,650)) return;
+    const {u,pos,target} = step;
+    board[pos.r][pos.c]=null;
+    board[target.r][target.c]=u;
+    u.dragonMoves--;
+    addLog("🤖 龙胆额外移动到 ("+(target.r+1)+","+(target.c+1)+")。");
+    render();
+    if (!await wait(650)) return;
+  }
+  const w = AI_DIFF[aiDifficulty] || AI_DIFF.normal;
+  const failed = new Set();
+  for (let i=0; i<10 && active(); i++) {
+    const scene = window.BattlefieldScenes?.getState();
+    let best = null;
+    for (const a of aiEnumerate()) {
+      const key = [a.u.uid,a.type,a.skillIdx,a.target.r,a.target.c,a.element].join("/");
+      if (failed.has(key)) continue;
+      let score = a.score + Math.random()*w.noise;
+      if (aiDifficulty !== "easy" && a.type === "move") score += aiPositionValue(a,scene);
+      if (!best || score > best.score) best = {a,score,key};
+    }
+    if (!best || (best.score <= 0 && turnActionsLeft !== turnActionsMax)) break;
+    const a = best.a;
+    if (!await preview(a,null,a.type === "move" ? 700 : 900)) return;
+    const stateKey = () => JSON.stringify([board,turnActionsLeft,turnActionUsed,extraMoves]);
+    const before = stateKey();
+    aiApplyAction(a);
+    if (!active()) return;
+    if (stateKey() === before) failed.add(best.key);
+    else failed.clear();
+    if (!await wait(a.type === "move" ? 750 : a.type === "attack" ? 1050 : 1350)) return;
+  }
+  if (active() && await wait(350)) {
+    addLog("🤖 电脑（玩家"+aiPlayer+"）结束回合。");
     endTurn();
   }
 }
 function aiSchedule() {
-  if (gameMode !== "ai" || aiThinking) return;
-  if (window.Codex && window.Codex.isOpen && window.Codex.isOpen()) return;
-  if (phase === "battle" && currentPlayer === aiPlayer) {
-    aiThinking = true;
-    setTimeout(() => {
-      aiThinking = false;
-      try { aiTakeTurn(); } catch (e) { /* 保护游戏不中断 */ }
-    }, 600);
-  }
+  if (gameMode !== "ai" || aiThinking || phase !== "battle" || currentPlayer !== aiPlayer) return;
+  const grid = board, serial = turnSerial;
+  const active = () => board === grid && turnSerial === serial && gameMode === "ai" && phase === "battle" && currentPlayer === aiPlayer;
+  aiThinking = true;
+  aiTakeTurn(active).catch(err=>{
+    console.error("AI turn",err);
+    if (active()) endTurn();
+  }).finally(()=>{
+    aiThinking = false;
+    if (!active()) aiSchedule();
+  });
 }
 function aiPlaceOne() {
   const used = placedIds[aiPlayer];
@@ -11949,11 +12048,24 @@ function aiPlaceOne() {
   }
   return false;
 }
+let aiPlacingBoard = null;
 function aiPlaceAll() {
-  let guard = 0;
-  while (gameMode === "ai" && phase === "placement" && currentPlayer === aiPlayer && guard++ < 12) {
-    if (!aiPlaceOne()) break;
+  const grid = board;
+  if (aiPlacingBoard === grid) return;
+  aiPlacingBoard = grid;
+  function placeNext() {
+    if (board !== grid || gameMode !== "ai" || phase !== "placement" || currentPlayer !== aiPlayer) {
+      if (aiPlacingBoard === grid) aiPlacingBoard = null;
+      return;
+    }
+    if (document.hidden || !menuEl.classList.contains("hidden") || window.Codex?.isOpen?.()) {
+      setTimeout(placeNext, 200);
+      return;
+    }
+    if (aiPlaceOne() && phase === "placement" && currentPlayer === aiPlayer) setTimeout(placeNext, 550);
+    else aiPlacingBoard = null;
   }
+  setTimeout(placeNext, 400);
 }
 function aiKick() {
   if (gameMode !== "ai") return;
