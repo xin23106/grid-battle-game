@@ -3076,7 +3076,7 @@ function titanPlacementAnchors(u) {
     seen.add(k);
     if (!inBounds(a.r, a.c) || !inBounds(a.r + 1, a.c + 1)) continue;
     if (p.r < a.r || p.r > a.r + 1 || p.c < a.c || p.c > a.c + 1) continue;
-    if (canTitanFit(u, a.r, a.c, false)) out.push(a);
+    if (canTitanFit(u, a.r, a.c, u.heroId === "hillking")) out.push(a);
   }
   return out;
 }
@@ -6089,6 +6089,7 @@ function useSkill(tr, tc, copyIdx, mirrorSwap) {
         render();
         return;
       }
+      pickupHammerAt(a, titanPlacementCells(anchor));
       a.size = 2;
       a.titanTurns = s.duration || 4;
       placeTitanFootprint(a, anchor.r, anchor.c);
