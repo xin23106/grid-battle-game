@@ -5,7 +5,7 @@ const origin="https://xin23106.github.io";
 export default {
   async fetch(req,env){
     const url=new URL(req.url);
-    if(url.pathname==="/health") return Response.json({service:"grid-battle",version:7},{headers:{"Access-Control-Allow-Origin":origin,"Cache-Control":"no-store"}});
+    if(url.pathname==="/health") return Response.json({service:"grid-battle",version:8},{headers:{"Access-Control-Allow-Origin":origin,"Cache-Control":"no-store"}});
     if(url.pathname==="/play/"&&req.method==="GET"){
       return new Response(playPage,{headers:{"Content-Type":"text/html; charset=UTF-8","Cache-Control":"no-store","X-Frame-Options":"DENY"}});
     }
@@ -117,7 +117,19 @@ export class BattleRoom{
         for(const old of this.peers())if(old.deserializeAttachment().player===p){
           old.serializeAttachment({code});old.close(4001,"Replaced");
         }
-      }else if(room.tokens[p])return fail("房间已满",true);
+      }else if(room.tokens[p]){
+        if(p!==2||this.peers().some(w=>w.deserializeAttachment().player===p))
+          return fail("玩家 2 已在线，请先关闭之前打开的游戏页面",true);
+        const remaining=Math.ceil(((this.lastPoll[p]||0)+13000-Date.now())/1000);
+        if(remaining>0)return fail("玩家 2 的页面仍在连接，请关闭旧页面，"+remaining+" 秒后重试",true);
+        if(room.state.phase!=="placement"||room.state.placed[2].length||room.guestActed)
+          return fail("玩家 2 已参与本局，请回到原来的游戏页面重连",true);
+        // No active guest or guest actions. Revoke both old credentials before reassignment.
+        delete room.tokens[2];
+        if(room.claims)delete room.claims[2];
+        room.ready[2]=false;
+      }
+      delete this.lastPoll[p];
       if(claim&&m.type!=="resume"){room.claims ||= {};room.claims[p]=claim}
       room.tokens[p] ||= crypto.randomUUID();
       ws.serializeAttachment({code,player:p});
@@ -146,6 +158,7 @@ export class BattleRoom{
     let result;
     try{result=applyAction(room.state,player,m.action)}catch{return fail("操作无效，请重新选择")}
     if(!result.ok)return fail(result.error);
+    if(player===2)room.guestActed=true;
     room.state=result.state;
     if(room.state.phase!=="placement")room.ready={1:false,2:false};
     await this.save(room);
