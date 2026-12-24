@@ -334,6 +334,44 @@
   <audio id="bgm" src="bgm.mp3" loop preload="none"></audio>
 
   <script>
+  // Keep room startup independent of the large art and audio packs.
+  (function(){
+    if(navigator.maxTouchPoints>0 || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)){
+      document.getElementById("prefer-http").checked=true;
+    }
+    var note=document.createElement("div");
+    note.setAttribute("role","status");
+    note.style.cssText="position:fixed;left:5%;right:5%;top:6px;z-index:999999;background:#102136;color:white;padding:10px;text-align:center;border-radius:10px";
+    function warn(text){
+      note.textContent=text+" ";
+      var retry=document.createElement("button");
+      retry.textContent="重新加载";
+      retry.onclick=function(){location.reload()};
+      note.appendChild(retry);
+      document.body.appendChild(note);
+    }
+    var slow=setTimeout(function(){warn("游戏文件加载较慢，尚未连接房间。")},10000);
+    window.addEventListener("error",function(e){
+      if(e.target && e.target.tagName==="SCRIPT" && /\/(heroes|talismans|net|game)\.js/.test(e.target.src)){
+        clearTimeout(slow);
+        warn("游戏文件加载失败，"+e.target.src.split("/").pop());
+      }
+    },true);
+    window.finishRoomBoot=function(){
+      clearTimeout(slow);
+      if(!window.NET || typeof window.onNetError!=="function"){
+        warn("联机模块未启动，请用系统浏览器打开。");return;
+      }
+      note.remove();
+      var report=window.onNetError;
+      window.onNetError=function(message){
+        report(message);
+        if(!window.NET.code && /HTTPS|连接超时|服务器返回 HTTP|云服返回/.test(message)){
+          document.getElementById("online-status").textContent="房间服务连接失败，尚未确认房间号。";
+        }
+      };
+    };
+  })();
   // 先显示邀请，避免在英雄资源加载期间停留在主菜单。
   window.readRoomInvite = function (url) {
     for (const part of [url.search, url.hash.slice(1)]) {
@@ -358,10 +396,10 @@
   </script>
   <script src="heroes.js?v=56"></script>
   <script src="herovisuals.js?v=34"></script>
-  <script src="hero-art-data.js?v=1"></script>
-  <script src="hero-art-upgrade.js?v=1"></script>
+  <script defer fetchpriority="low" src="hero-art-data.js?v=1"></script>
+  <script defer fetchpriority="low" src="hero-art-upgrade.js?v=1"></script>
   <script src="talismans.js?v=7"></script>
-  <script src="combat-audio-bank.js?v=1"></script>
+  <script defer fetchpriority="low" src="combat-audio-bank.js?v=1"></script>
   <script src="sfx.js?v=26"></script>
   <script src="bgm.js"></script>
   <script src="battlefx.js?v=46"></script>
@@ -369,6 +407,7 @@
   <script src="board-scenes.js?v=3"></script>
   <script src="net.js?v=37"></script>
   <script src="game.js?v=140"></script>
+  <script>window.finishRoomBoot();</script>
   <script src="scene-rules.js?v=3"></script>
   <script src="codex.js?v=30"></script>
   <script src="tutorial.js?v=3"></script>
