@@ -45,9 +45,61 @@
   // Cloud rooms get their own WebSocket. Never put the seat token in a URL.
   const cloud = () => SERVER_URL === CLOUD_SERVER;
   const sessionKey = code => "grid.seat." + SERVER_URL + "/" + code;
-  let retry, attempt=0, pending=null;
+  let handshake, retry, attempt=0, pending=null, heartbeat, deadline;
+  function stopTimers(){clearTimeout(heartbeat);clearTimeout(deadline)}
+  function feedback(text){
+    const el=window.document?.getElementById("online-status");
+    if(el&&!NET.code)el.textContent=text;
+  }
+  function probe(){
+    const ws=NET._ws;
+    if(!cloud()||!pending||window.document?.hidden)return;
+    if(!ws)return openCloud();
+    if(!NET.connected)return;
+    if(ws.pollNow)return ws.pollNow();
+    stopTimers();
+    deadline=setTimeout(()=>{if(ws===NET._ws)ws.onclose({code:1006})},8500);
+    try{ws.send('{"type":"ping"}')}catch{ws.onclose({code:1006})}
+  }
+  function arm(){
+    stopTimers();
+    if(window.document)heartbeat=setTimeout(probe,25000);
+  }
+  // 单次发送操作。响应丢失时恢复服务器快照，绝不重复执行行动。
+  function httpTransport(url){
+    let timer,abort,busy=false,rev=-1,queue=[];
+    const socket={readyState:1,http:true,
+      close(){this.readyState=3;clearTimeout(timer);abort?.abort();queue=[]},
+      send(data){queue.push(JSON.parse(data));run()},
+      pollNow(){if(!busy)run()}
+    };
+    async function run(){
+      if(busy||socket.readyState!==1||NET._ws!==socket)return;
+      clearTimeout(timer);busy=true;
+      const msg=queue.shift()||{type:"poll"};
+      abort=new AbortController();
+      const timeout=setTimeout(()=>abort.abort(),10500);
+      try{
+        const res=await fetch(url.replace(/^wss:/,"https:"),{method:"POST",headers:{"Content-Type":"text/plain"},body:JSON.stringify({...msg,token:pending.token,rev}),signal:abort.signal,credentials:"omit",redirect:"error"});
+        if(!res.ok)throw Error();
+        const answer=await res.json();
+        if(NET._ws!==socket)return;
+        if(answer.rev!=null)rev=answer.rev;
+        socket.onmessage({data:JSON.stringify(answer)});
+      }catch{
+        if(NET._ws===socket)socket.onclose({code:1006});
+      }finally{
+        clearTimeout(timeout);busy=false;
+        if(socket===NET._ws)timer=setTimeout(run,queue.length?0:window.document?.hidden?10000:1800);
+      }
+    }
+    setTimeout(()=>{if(socket===NET._ws)socket.onopen()},0);
+    return socket;
+  }
   function resetRoom(){
     clearTimeout(retry);
+    stopTimers();
+    clearTimeout(handshake);
     const old=NET._ws;
     NET._ws=null;
     if(old)old.close();
@@ -60,17 +112,26 @@
   }
   function enter(code,create){
     if(!/^[A-Z2-9]{8}$/.test(code))return window.onNetError?.("请输入正确的 8 位房间号");
+    if(pending&&!NET.code&&(create||pending.code===code))return;
     resetRoom();
     let token;
     try{if(!create)token=sessionStorage.getItem(sessionKey(code))}catch{}
-    pending={code,type:create?"create":token?"resume":"join",token};
+    let claim=Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,"0")).join("");
+    const key=sessionKey(code)+".claim";
+    try{claim=sessionStorage.getItem(key)||claim;sessionStorage.setItem(key,claim)}catch{}
+    pending={code,type:create?"create":token?"resume":"join",token,claim:token?undefined:claim};
     NET.connect();
   }
   function openCloud(){
     if(!pending||NET._ws)return;
     clearTimeout(retry);
-    const ws=NET._ws=new WebSocket(SERVER_URL+"/"+pending.code);
-    const timer=setTimeout(()=>{if(NET._ws===ws&&!NET.connected)ws.close()},12000);
+    const url=SERVER_URL+"/"+pending.code;
+    let ws;
+    try{ws=(window.document?.getElementById("prefer-http")?.checked || (NET.code?attempt>1:attempt%2))?httpTransport(url):new WebSocket(url)}
+    catch{ws=httpTransport(url)}
+    NET._ws=ws;
+    if(ws.http||attempt)feedback("房间 "+pending.code+(ws.http?" · 正在尝试 HTTPS 备用连接…":" · 正在重新连接…"));
+    const timer=handshake=setTimeout(()=>{if(NET._ws===ws&&!NET.connected)ws.onclose({code:1006})},ws.http?12000:7000);
     ws.onopen=()=>{if(ws===NET._ws)ws.send(JSON.stringify(pending))};
     ws.onmessage=e=>{
       if(ws!==NET._ws)return;
@@ -87,19 +148,30 @@
       }
       if(msg.ready)NET.ready=msg.ready;
       if(msg.players!=null)NET.players=msg.players;
+      if(!ws.http&&NET.connected)arm();
+      if(msg.type==="pong"){notifyStatus();return}
       NET._onMessage(msg);
+      if(ws.http&&NET.connected){
+        const badge=window.document?.getElementById("conn-badge");
+        if(badge&&!badge.textContent.includes("HTTPS"))badge.textContent+=" · HTTPS";
+      }
     };
     ws.onclose=e=>{
       clearTimeout(timer);
       if(ws!==NET._ws)return;
-      NET.connected=NET.available=false;NET._ws=null;notifyStatus();
+      stopTimers();NET.connected=NET.available=false;NET._ws=null;
+      if(ws.readyState<2)ws.close();
+      notifyStatus();
       if(e.code===4001||e.code===4004){resetRoom();window.onNetError?.(e.code===4001?"房间已在其他页面打开":"房间已过期");return}
       if(!pending)return;
-      if(!NET.code&&attempt>=2){resetRoom();window.onNetError?.("连接失败，请检查网络后重试");return}
-      retry=setTimeout(openCloud,Math.min(15000,800*2**Math.min(attempt++,5)));
+      if(!NET.code&&attempt>=3){resetRoom();window.onNetError?.("无法连接房间服务器（未收到云服响应）。请用系统浏览器打开或切换网络后重试。");return}
+      const delay=Math.min(12000,350*2**Math.min(attempt++,6));
+      retry=setTimeout(openCloud,delay);
     };
   }
-  window.addEventListener("online",()=>{if(cloud()&&pending&&!NET._ws)openCloud()});
+  window.addEventListener("online",probe);
+  window.addEventListener("pageshow",probe);
+  window.document?.addEventListener("visibilitychange",probe);
 
 
   const NET = {
@@ -166,10 +238,10 @@
     requestState() { this._send({ type: "state?" }); },
 
     _send(obj) {
-      if(cloud()&&(!this.connected||this._ws?.readyState!==WebSocket.OPEN)){
+      if(cloud()&&(!this.connected||this._ws?.readyState!==1)){
         window.onNetError?.("正在重连，请稍后重新操作");return;
       }
-      if (this._ws && this._ws.readyState === WebSocket.OPEN) this._ws.send(JSON.stringify(obj));
+      if (this._ws && this._ws.readyState === 1) this._ws.send(JSON.stringify(obj));
       else { this._queue.push(obj); this.connect(); }
     },
     _flush() {
