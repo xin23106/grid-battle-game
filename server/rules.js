@@ -2231,6 +2231,7 @@ function applyDamage(s, target, amount, source, opts) {
 /* 单位阵亡统一处理（伤害 / 生命代价共用） */
 function handleUnitDeathS(s, target, source, pos) {
   if(target?.heroId==="trickster" && cardsS(s).vanish(target,pos))return;
+  if(target?.heroId==="trickster") { const t=s.tricks?.[target.player]; if(t?.counter?.uid===target.uid)delete t.counter; }
   if (!target || !pos) return;
   if (target.neutral) {
     s.board[pos.r][pos.c] = null;
@@ -3060,7 +3061,33 @@ function applyAction(state, player, action) {
   }
 
   if (s.phase === "placement") {
-    if (action.type !== "place") return err("布阵阶段只能放置英雄");
+    const picks=s.placed[player];
+    s.deployReady ??= {1:s.placed[1].length===PER_PLAYER,2:s.placed[2].length===PER_PLAYER};
+    if(action.type==="undoPlace"){
+      const id=picks[picks.length-1];
+      const unit=id&&s.board.flat().find(u=>u?.player===player&&u.heroId===id);
+      if(!unit||action.uid!==unit.uid)return err("当前部署已变化，请重新选择");
+      const slots=s.cardSlots[player];
+      const slot=slots.find(x=>x.used&&x.type==="hero"&&x.heroId===id)||
+        slots.slice().reverse().find(x=>x.used&&x.type==="wildcard");
+      if(!slot)return err("没有可退回的英雄卡");
+      const loc=findPos(s,unit);
+      s.board[loc.r][loc.c]=null;
+      picks.pop();slot.used=false;
+      s.pools=cardSlotsPools(s.cardSlots);
+      s.wildcards=cardSlotsWildcards(s.cardSlots);
+      s.deployReady[player]=false;
+      s.toPlace=PER_PLAYER-picks.length;
+      slog(s,"玩家"+player+" 撤销了一次部署（"+picks.length+"/"+PER_PLAYER+"）");
+      return {ok:true,state:s};
+    }
+    if(action.type==="confirmPlace"){
+      if(picks.length!==PER_PLAYER)return err("请先部署三名英雄");
+      if(s.deployReady[player])return err("已经确认部署");
+      s.deployReady[player]=true;
+      slog(s,"玩家"+player+" 已确认部署");
+    }else{
+    if (action.type !== "place") return err("请先完成部署");
     // 隐藏式部署：双方同时进行，因此不限制 currentPlayer，只校验半场与候选池
     const { r, c, heroId } = action;
     if (!inB(r, c) || (c < SIDE_COLS ? 1 : 2) !== player) return err("只能放在自己的半场");
@@ -3112,8 +3139,10 @@ function applyAction(state, player, action) {
     }
     s.toPlace = Math.max(0, PER_PLAYER - s.placed[player].length);
     slog(s, "玩家" + player + " 完成一次部署（" + s.placed[player].length + "/" + PER_PLAYER + "）");
-    // 双方都完成部署后才正式开战
-    if (s.placed[1].length >= PER_PLAYER && s.placed[2].length >= PER_PLAYER) {
+    // Old clients have no confirmation control.
+    s.deployReady[player]=picks.length===PER_PLAYER && action.manualReady!==true;
+    }
+    if (s.deployReady[1] && s.deployReady[2]) {
       s.phase = "battle";
       s.currentPlayer = 1;
       if (s.stats) s.stats.startedAt = Date.now();
