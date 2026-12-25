@@ -2499,7 +2499,10 @@ function undoStep() {
   fx = [];
   inputLockUntil = 0;
   if (window.BFX) window.BFX.clear();
-  addLog("↩ 悔棋：已回退到上一步。");
+  if(phase==="placement"){
+    wildcardMode=false;
+    addLog("↩ 已撤销上一名英雄的部署，可重新放置。");
+  }else addLog("↩ 悔棋：已回退到上一步。");
   render();
 }
 
@@ -2580,6 +2583,7 @@ function init() {
 }
 
 function handlePlacement(r, c) {
+  if (phase!=="placement"||placedIds[mySide()]?.length>=SOLDIERS_PER_PLAYER)return;
   if (gameMode === "online") {
     const me = mySide();
     if (territoryOf(c) !== me) { addLog("只能在自己的半场放置英雄。"); render(); return; }
@@ -2590,7 +2594,7 @@ function handlePlacement(r, c) {
       return;
     }
     if (board[r][c]) { addLog("该格已被占用。"); render(); return; }
-    onlineForward({ type: "place", heroId: pendingHero, r, c });
+    onlineForward({ type: "place", heroId: pendingHero, r, c, manualReady:!!window.NET?.cloud });
     wildcardMode = false;
     pendingWildcard = false;
     return;
@@ -2678,7 +2682,14 @@ function handlePlacement(r, c) {
   toPlace -= 1;
   addLog("玩家" + currentPlayer + " 放置了 " + def.name + "（" + def.hp + " 血）。");
 
-  if (toPlace === 0) {
+  if(toPlace===0){
+    pendingHero=null;
+    if((gameMode==="ai"&&currentPlayer===aiPlayer)||window.GameTutorial?.active) finishPlacement();
+  }else pendingHero=firstAvailableHero(currentPlayer);
+  render();
+}
+function finishPlacement(){
+    if(phase!=="placement"||toPlace!==0||gameMode==="online")return;
     if (currentPlayer === 1) {
       currentPlayer = 2;
       toPlace = SOLDIERS_PER_PLAYER;
@@ -2693,11 +2704,6 @@ function handlePlacement(r, c) {
       if (window.BattlefieldScenes) window.BattlefieldScenes.start();
       beginTurn();
     }
-  } else {
-    wildcardMode = false; pendingWildcard = false;
-    pendingHero = firstAvailableHero(currentPlayer);
-  }
-  render();
 }
 
 /* ============================ 回合 / 选择 ============================ */
@@ -2886,6 +2892,11 @@ cardArt();
 
 function beginTurn() {
   cardsLocal().begin();
+  if(gameMode==="ai"&&currentPlayer!==aiPlayer){
+    inputLockUntil=0;
+    clearSelection();
+    hideUnitDetail();
+  }
   turnSerial += 1;
   const isExtraTurn = !!turnFxExtra; // 行军令额外回合：不按真实自身回合结算鸦天狗
   // 旧回合不可撤销。清空旧快照，避免达到 40 条上限后下界一直卡在 40。
@@ -4415,6 +4426,7 @@ function moveHero(r, c) {
 /* 单位阵亡统一处理（伤害 / 生命代价共用）：记录、移除、音画、锻剑、击杀刷新、战绩 */
 function handleUnitDeath(target, source, pos) {
   if(target?.heroId==="trickster"&&cardsLocal().vanish(target,pos))return;
+  if(target?.heroId==="trickster") { const t=tricks?.[target.player]; if(t?.counter?.uid===target.uid)delete t.counter; }
   if (!target || !pos) return;
   if (window.BattlefieldScenes && window.BattlefieldScenes.onDeath(target, source, pos)) return;
   // 小亡灵：独立召唤物，死亡直接移除，不进入墓地、不留十字架/剑刃
@@ -8935,7 +8947,7 @@ function randomKnockback(t) {
 
 function onCellClick(r, c) {
   // 表现层保护：刚完成一次行动后的极短输入锁，防止连续点击重复施法/重复攻击（不影响规则与 AI）
-  if (Date.now() < inputLockUntil) return;
+  if (Date.now() < inputLockUntil && !mayReturn()) return;
   if (window.GameTutorial && window.GameTutorial.beforeClick && window.GameTutorial.beforeClick(r, c) === false) return;
   // 龙胆选点中：只处理选点（该模式只能由己方回合的按钮开启）
   if (dragonMoveUnit) {
@@ -10038,12 +10050,26 @@ function updateHeroCard() {
     (chips.length ? '<div class="hc-chips">' + chips.join("") + "</div>" : "");
 }
 
+const returnBtn=document.getElementById("trick-release");
+function mayReturn(){
+  return phase==="battle"&&!onlineBlocked()&&!(gameMode==="ai"&&currentPlayer===aiPlayer)&&!!tricks[currentPlayer]?.counter?.ready;
+}
+returnBtn?.addEventListener("click",()=>{
+  if(!mayReturn())return;
+  if(dragonPendingFor(currentPlayer)){syncDragonChoiceModal();return}
+  playCard(null,-1);
+});
 function updateSkillBar() {
   if (!skillBarEl) return;
   skillBarEl.innerHTML = "";
   const a=tricks[currentPlayer]?.counter;
   const owned=phase==="battle"&&!onlineBlocked()&&!(gameMode==="ai"&&aiPlayer===currentPlayer);
-  if(owned&&a?.ready)cardButton("♠ 反 · "+(a.ghost?"复活并":"")+"返还 "+Object.values(a.hits).reduce((x,y)=>x+y,0)+" 点 · 本回合有效",()=>playCard(null,-1),false,true);
+  if(returnBtn){
+    const show=mayReturn();
+    returnBtn.classList.toggle("hidden",!show);
+    returnBtn.disabled=!show;
+    if(show)returnBtn.textContent="♠ 反 · "+(a.ghost?"复活并":"")+"返还 "+Object.values(a.hits).reduce((x,y)=>x+y,0)+" 点";
+  }
   const u = selected ? board[selected.r][selected.c] : null;
   if (phase !== "battle" || !u || u.player !== currentPlayer) {
     if(owned&&a?.ready)return;
@@ -10506,6 +10532,25 @@ function updatePanel() {
   skipBtn.textContent = mustAct ? "结束回合（请先行动）" : acted ? "结束回合 ▶" : "结束回合";
   skipBtn.classList.toggle("ready", acted && !mustAct);
 
+  if(undoBtn)undoBtn.textContent="悔棋 ◀";
+  if(phase==="placement"&&!window.GameTutorial?.active){
+    const me=mySide(), count=placedIds[me]?.length||0;
+    const computer=gameMode==="ai"&&currentPlayer===aiPlayer;
+    const online=gameMode==="online", ready=online&&onlinePlacementDone[me];
+    const full=count===SOLDIERS_PER_PLAYER;
+    const supported=!online||window.NET?.cloud;
+    undoBtn.textContent="↶ 撤销部署";
+    undoBtn.title="撤回己方最后放置的英雄，返还对应卡牌";
+    undoBtn.disabled=computer||!count||!supported;
+    skipBtn.classList.toggle("hidden",!full||computer||!supported);
+    skipBtn.classList.toggle("ready",full&&!ready);
+    skipBtn.disabled=!full||computer||ready;
+    skipBtn.textContent=ready?"已确认 · 等待对方":"确认部署 ▶";
+    if(full&&!computer&&supported){
+      heroRosterEl.classList.add("hidden");
+      turnHintEl.textContent=ready?"等待对方确认，开战前仍可撤销部署。":"已放满 3 名英雄，可以撤销或确认部署。";
+    }
+  }
   // 战斗日志
   logEl.innerHTML = "";
   for (const line of logs.slice(-30)) {
@@ -14418,6 +14463,7 @@ function applyDamage(s, target, amount, source, opts) {
 /* 单位阵亡统一处理（伤害 / 生命代价共用） */
 function handleUnitDeathS(s, target, source, pos) {
   if(target?.heroId==="trickster" && cardsS(s).vanish(target,pos))return;
+  if(target?.heroId==="trickster") { const t=s.tricks?.[target.player]; if(t?.counter?.uid===target.uid)delete t.counter; }
   if (!target || !pos) return;
   if (target.neutral) {
     s.board[pos.r][pos.c] = null;
@@ -15247,7 +15293,33 @@ function applyAction(state, player, action) {
   }
 
   if (s.phase === "placement") {
-    if (action.type !== "place") return err("布阵阶段只能放置英雄");
+    const picks=s.placed[player];
+    s.deployReady ??= {1:s.placed[1].length===PER_PLAYER,2:s.placed[2].length===PER_PLAYER};
+    if(action.type==="undoPlace"){
+      const id=picks[picks.length-1];
+      const unit=id&&s.board.flat().find(u=>u?.player===player&&u.heroId===id);
+      if(!unit||action.uid!==unit.uid)return err("当前部署已变化，请重新选择");
+      const slots=s.cardSlots[player];
+      const slot=slots.find(x=>x.used&&x.type==="hero"&&x.heroId===id)||
+        slots.slice().reverse().find(x=>x.used&&x.type==="wildcard");
+      if(!slot)return err("没有可退回的英雄卡");
+      const loc=findPos(s,unit);
+      s.board[loc.r][loc.c]=null;
+      picks.pop();slot.used=false;
+      s.pools=cardSlotsPools(s.cardSlots);
+      s.wildcards=cardSlotsWildcards(s.cardSlots);
+      s.deployReady[player]=false;
+      s.toPlace=PER_PLAYER-picks.length;
+      slog(s,"玩家"+player+" 撤销了一次部署（"+picks.length+"/"+PER_PLAYER+"）");
+      return {ok:true,state:s};
+    }
+    if(action.type==="confirmPlace"){
+      if(picks.length!==PER_PLAYER)return err("请先部署三名英雄");
+      if(s.deployReady[player])return err("已经确认部署");
+      s.deployReady[player]=true;
+      slog(s,"玩家"+player+" 已确认部署");
+    }else{
+    if (action.type !== "place") return err("请先完成部署");
     // 隐藏式部署：双方同时进行，因此不限制 currentPlayer，只校验半场与候选池
     const { r, c, heroId } = action;
     if (!inB(r, c) || (c < SIDE_COLS ? 1 : 2) !== player) return err("只能放在自己的半场");
@@ -15299,8 +15371,10 @@ function applyAction(state, player, action) {
     }
     s.toPlace = Math.max(0, PER_PLAYER - s.placed[player].length);
     slog(s, "玩家" + player + " 完成一次部署（" + s.placed[player].length + "/" + PER_PLAYER + "）");
-    // 双方都完成部署后才正式开战
-    if (s.placed[1].length >= PER_PLAYER && s.placed[2].length >= PER_PLAYER) {
+    // Old clients have no confirmation control.
+    s.deployReady[player]=picks.length===PER_PLAYER && action.manualReady!==true;
+    }
+    if (s.deployReady[1] && s.deployReady[2]) {
       s.phase = "battle";
       s.currentPlayer = 1;
       if (s.stats) s.stats.startedAt = Date.now();
@@ -17604,6 +17678,11 @@ talismanBtn.addEventListener("click", () => {
 });
 if (detailCloseEl) detailCloseEl.addEventListener("click", () => hideUnitDetail());
 skipBtn.addEventListener("click", () => {
+  if(phase==="placement"){
+    if(skipBtn.disabled||placedIds[mySide()]?.length!==SOLDIERS_PER_PLAYER)return;
+    if(gameMode==="online"){onlineForward({type:"confirmPlace"});return}
+    finishPlacement();render();aiKick();return;
+  }
   if (phase === "battle") {
     if (dragonPendingFor(currentPlayer)) {
       addLog("请先选择龙魂觉醒形态（冰龙 / 火龙）。");
@@ -17623,6 +17702,12 @@ skipBtn.addEventListener("click", () => {
 if (undoBtn) {
   undoBtn.addEventListener("click", () => {
     if (undoBtn.disabled) return;
+    if(phase==="placement"&&gameMode==="online"){
+      const me=mySide(),list=placedIds[me],id=list[list.length-1];
+      const u=unitsOf(me).find(x=>x.heroId===id);
+      if(u){pendingWildcard=wildcardMode=false;onlineForward({type:"undoPlace",uid:u.uid})}
+      return;
+    }
     if (gameMode === "online") { onlineForward({ type: "undo" }); return; }
     undoStep();
   });

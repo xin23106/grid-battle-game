@@ -120,6 +120,7 @@
       <!-- ===== 右栏：行动按钮（技能 / 结束回合）→ 英雄介绍 ===== -->
       <aside class="panel panel-right">
         <!-- 行动优先：技能按钮与结束回合放在英雄介绍之上，避免介绍很长时按钮被挤到最底部 -->
+        <button type="button" id="trick-release" class="skip-btn hidden" style="background:linear-gradient(120deg,#821d3f,#341b3c);color:#ffe4ad;border-color:#e7ad66;touch-action:manipulation;white-space:normal;position:relative;z-index:3">反</button>
         <div id="skill-bar" class="skill-bar"></div>
         <button id="skip-btn" class="skip-btn hidden">结束回合</button>
         <button id="undo-btn" class="skip-btn undo-btn hidden">悔棋 ◀</button>
@@ -406,7 +407,7 @@
   <script src="relics.js?v=1"></script>
   <script src="board-scenes.js?v=3"></script>
   <script src="net.js?v=38"></script>
-  <script src="game.js?v=143"></script>
+  <script src="game.js?v=144"></script>
   <script>window.finishRoomBoot();</script>
   <script src="scene-rules.js?v=3"></script>
   <script src="codex.js?v=30"></script>
