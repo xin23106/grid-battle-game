@@ -1,3 +1,10 @@
+function zhouS(s){
+ return {list:s.zhou??=[],at:(r,c)=>unitAtS(s,r,c),visible:(e,p)=>!isMirrorS(e)&&!hiddenFromS(e,p),
+ find:id=>s.board.flat().find(e=>isUnit(e)&&e.uid===id),log:m=>slog(s,m),
+ burn:(e,u)=>applyDamage(s,e,1,u),limit:(e,n)=>anchorLossS(s,e,n),
+ record:(e,n,u)=>cardsS(s).record(e,n,u),credit:(p,n)=>{if(s.stats)s.stats.damage[p]=(s.stats.damage[p]||0)+n},
+ awake:e=>checkDragonAwakeningS(s,e),kill:(e,u)=>handleUnitDeathS(s,e,u,findPos(s,e))};
+}
 /* =========================================================================
  * server/rules.js —— 服务器端权威规则引擎
  * -------------------------------------------------------------------------
@@ -5,6 +12,84 @@
  * 覆盖：移动、普通攻击与夹击、队友保护、技能、阿修罗·剑圣突进、锻剑、胜负。
  * ========================================================================= */
 const HEROES = require("./heroes");
+if(!HEROES.some(h=>h.id==="zhouyu")) HEROES.push({
+ id:"zhouyu",name:"周瑜",hp:5,icon:"🪭",tag:"火攻 · 连锁",sfx:"magic",desc:"羽扇引东风，铁锁连舟。先锁敌，再以火线封住去路。",
+ skill:{name:"绽火",type:"zhouFire",uses:1,free:false,condition:"依次点选三格直线的两个端点",desc:"耗1步。在上、下、左、右任一方向紧邻的3×3区域选择完整一行、一列或对角线。接下来两个敌方回合开始时，火线上的敌人各受1点伤害。"},
+ extraSkills:[{name:"铁锁",type:"zhouChain",uses:1,free:true,condition:"先选雷霆万钧范围内敌人，再选其相邻敌人（含斜向）",desc:"不耗步。连接两名敌方英雄，直到第二个敌方回合结束。每次一方受伤，另一方受到等同于实际掉血量的真实伤害，无视护盾、格挡、减伤、闪避。移动不断锁，传伤不再传导。"}]
+});
+function zhouPlans(k,u,p,type){
+  const plans=[], seen=new Set();
+  const inside=({r,c})=>r>=0&&r<6&&c>=0&&c<6;
+  if(type==="zhouFire"){
+    for(const [dr,dc] of DIRS){
+      const point=(i,j)=>({r:p.r+dr*(i+1)+dc*j,c:p.c+dc*(i+1)+dr*j});
+      function line(a,b){
+        if(!inside(a)||!inside(b))return;
+        const key=[a.r*6+a.c,b.r*6+b.c].sort().join("/");
+        if(seen.has(key))return;
+        seen.add(key);
+        plans.push({a,b,cells:[a,{r:(a.r+b.r)/2,c:(a.c+b.c)/2},b]},{a:b,b:a,cells:[b,{r:(a.r+b.r)/2,c:(a.c+b.c)/2},a]});
+      }
+      for(let i=0;i<3;i++){
+        line(point(i,-1),point(i,1));
+        line(point(0,i-1),point(2,i-1));
+      }
+      line(point(0,-1),point(2,1));
+      line(point(0,1),point(2,-1));
+    }
+  }else{
+    const cells=[];
+    for(let r=0;r<6;r++)for(let c=0;c<6;c++){
+      const e=k.at(r,c);
+      if(isUnit(e)&&e.player===3-u.player&&!e.isMinion&&e.heroId!=="minion"&&k.visible(e,u.player))cells.push({r,c,id:e.uid});
+    }
+    for(const a of cells){
+      if(Math.abs(a.r-p.r)+Math.abs(a.c-p.c)>2)continue;
+      for(const b of cells)if(b.id!==a.id&&Math.max(Math.abs(b.r-a.r),Math.abs(b.c-a.c))===1)
+        plans.push({a,b,ids:[a.id,b.id]});
+    }
+  }
+  return plans;
+}
+function zhouMatch(a,b){return a?.r===b?.r&&a?.c===b?.c}
+function zhouCast(k,u,plan){
+  if(plan.ids)k.list.splice(0,k.list.length,...k.list.filter(x=>!x.ids?.some(id=>plan.ids.includes(id))));
+  k.list.push({owner:u.player,uid:u.uid,turns:2,ids:plan.ids,cells:plan.cells});
+  k.log(plan.ids?"铁锁缠身 · 两个敌方回合内持续传伤":"绽火铺开 · 敌方回合开始时灼烧两次");
+}
+function zhouTick(k,player,start){
+  const hit=new Set();
+  for(const x of [...k.list]){
+    if(x.owner===player||!!x.cells!==start)continue;
+    if(start){
+      const units=x.cells.map(p=>k.at(p.r,p.c));
+      for(const e of units)if(isUnit(e)&&e.player===player&&!hit.has(e.uid)&&k.find(e.uid)){
+        hit.add(e.uid);k.log("绽火 · "+heroDef(e.heroId).name+" 受到灼烧");
+        k.burn(e,k.find(x.uid));
+      }
+    }
+    if(--x.turns===0&&k.list.includes(x))k.list.splice(k.list.indexOf(x),1);
+  }
+}
+function zhouShare(k,target,loss){
+  if(!(loss>0))return;
+  const link=k.list.find(x=>x.ids?.includes(target.uid));
+  if(!link)return;
+  const other=k.find(link.ids.find(id=>id!==target.uid));
+  if(!other||other.hp<=0)return;
+  const n=k.limit(other,loss),src=k.find(link.uid);
+  if(n<=0)return;
+  k.record(other,n,src);
+  k.log("铁锁 · "+heroDef(other.heroId).name+" 受到 "+n+" 点真实伤害");
+  k.credit(link.owner,Math.min(n,other.hp));
+  other.hp-=n;
+  if(other.hp<=0)k.kill(other,src);
+  else k.awake(other);
+}
+function zhouUnlink(list,u){
+  for(let i=list.length-1;i>=0;i--)if(list[i].ids?.includes(u.uid))list.splice(i,1);
+}
+
 const TALISMANS = require("./talismans");
 
 const SIZE = 6, SIDE_COLS = 3, PER_PLAYER = 3, BASE_ATTACK = 1;
@@ -2200,6 +2285,7 @@ function applyDamage(s, target, amount, source, opts) {
   dmg = anchorLossS(s, target, dmg);
   const hpBeforeSoul = target.hp;
   if(target.heroId==="trickster")cardsS(s).record(target,dmg,source);
+  if(dmg>0)zhouShare(zhouS(s),target,Math.min(target.hp,dmg));
   if (dmg > 0) { target.hp -= dmg; slog(s, uname(s, target) + " 受到 " + dmg + " 点伤害（余 " + target.hp + "）"); }
   if (target.hp > 0) checkDragonAwakeningS(s, target);
   // 灵魂烙印：记录实际损失生命为灵魂债务（最多 3 点）。
@@ -2230,6 +2316,7 @@ function applyDamage(s, target, amount, source, opts) {
 }
 /* 单位阵亡统一处理（伤害 / 生命代价共用） */
 function handleUnitDeathS(s, target, source, pos) {
+  zhouUnlink(s.zhou||[],target);
   if(target?.heroId==="trickster" && cardsS(s).vanish(target,pos))return;
   if(target?.heroId==="trickster") { const t=s.tricks?.[target.player]; if(t?.counter?.uid===target.uid)delete t.counter; }
   if (!target || !pos) return;
@@ -2717,6 +2804,7 @@ function beginTurn(s) {
   s._undo = []; // 新回合：不能悔到上一回合
   s.undoLocked = false; // 新回合：龙魂悔棋锁重置
   // 时间行者：破空延迟爆发在自身下一回合开始时触发
+  zhouTick(zhouS(s),s.currentPlayer,true);if(checkVictory(s))return;
   processTimeAnchorsStartS(s, s.currentPlayer);
   if (checkVictory(s)) return;
   // 金蝉·禅坐：自身行动回合开始时结算九宫格（开启当回合不结算）
@@ -2903,6 +2991,7 @@ function endTurnOnce(s) {
   // 毒雾：当前玩家位于毒雾格的英雄各受 0.5（回合结束时结算）
   applyMistPoisonS(s, s.currentPlayer);
   applyBlackFlameS(s, s.currentPlayer);
+  zhouTick(zhouS(s),s.currentPlayer,false);
   if (checkVictory(s)) return;
   // 临时石柱：每完成一个完整回合结束衰减一次（生成当回合不扣）
   tickPillarsS(s);
@@ -3573,7 +3662,12 @@ function applyAction(state, player, action) {
       return err("目标不可见");
     }
 
-    if (sk.type === "dragoncharge") {
+    if(sk.type==="zhouFire"||sk.type==="zhouChain"){
+      const k=zhouS(s);
+      const plan=zhouPlans(k,u,from,sk.type).find(x=>zhouMatch(x.a,action.zhouFirst)&&zhouMatch(x.b,action.to));
+      if(!plan)return err("周瑜技能目标无效");
+      zhouCast(k,u,plan);
+    } else if (sk.type === "dragoncharge") {
       const start = findPos(s, u);
       if (!start) return err("龙骑士不在棋盘上");
       if (isDragonFormS(u)) {
@@ -3775,6 +3869,7 @@ function applyAction(state, player, action) {
       t.soulDebt = 0;
       cardsS(s).record(t,debt,u);
       t.hp = Math.max(0, t.hp - debt);
+      zhouShare(zhouS(s),t,actual);
       if (t.hp > 0) checkDragonAwakeningS(s, t);
       slog(s, "⛓ 灵魂清算：" + uname(s, u) + " 对 " + uname(s, t) + " 造成 " + actual + " 点真实伤害，灵魂债务归零");
       if (actual > 0) {
