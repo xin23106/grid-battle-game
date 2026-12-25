@@ -1,6 +1,6 @@
 if(!HEROES.some(h=>h.id==="zhouyu")) HEROES.push({
  id:"zhouyu",name:"周瑜",hp:5,icon:"🪭",tag:"火攻 · 连锁",sfx:"magic",desc:"羽扇引东风，铁锁连舟。先锁敌，再以火线封住去路。",
- skill:{name:"绽火",type:"zhouFire",uses:1,free:false,condition:"依次点选三格直线的两个端点",desc:"耗1步。在上、下、左、右任一方向紧邻的3×3区域选择完整一行、一列或对角线。接下来两个敌方回合开始时，火线上的敌人各受1点伤害。"},
+ skill:{name:"绽火",type:"zhouFire",uses:1,free:false,condition:"依次点选三格直线的两个端点",desc:"耗1步。在上、下、左、右任一方向紧邻的3×3区域选择完整一行、一列或对角线。贴边时范围沿边界向棋盘内侧平移，火线须完整占三格。接下来两个敌方回合开始时，火线上的敌人各受1点伤害。"},
  extraSkills:[{name:"铁锁",type:"zhouChain",uses:1,free:true,condition:"先选雷霆万钧范围内敌人，再选其相邻敌人（含斜向）",desc:"不耗步。连接两名敌方英雄，直到第二个敌方回合结束。每次一方受伤，另一方受到等同于实际掉血量的真实伤害，无视护盾、格挡、减伤、闪避。移动不断锁，传伤不再传导。"}]
 });
 function zhouPlans(k,u,p,type){
@@ -8,7 +8,10 @@ function zhouPlans(k,u,p,type){
   const inside=({r,c})=>r>=0&&r<6&&c>=0&&c<6;
   if(type==="zhouFire"){
     for(const [dr,dc] of DIRS){
-      const point=(i,j)=>({r:p.r+dr*(i+1)+dc*j,c:p.c+dc*(i+1)+dr*j});
+      // 贴边时仅将横向跨度移入棋盘，前进方向仍从身前第一格起算。
+      const center=n=>Math.max(1,Math.min(SIZE-2,n));
+      const row=dc?center(p.r):p.r, col=dr?center(p.c):p.c;
+      const point=(i,j)=>({r:row+dr*(i+1)+dc*j,c:col+dc*(i+1)+dr*j});
       function line(a,b){
         if(!inside(a)||!inside(b))return;
         const key=[a.r*6+a.c,b.r*6+b.c].sort().join("/");
